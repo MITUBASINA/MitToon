@@ -65,6 +65,14 @@ float LumiPlaneDepth(float3 nV, float2 uv0, float D0, float2 uvS)
     return D > 0.0 ? D : D0;
 }
 
+// The plane the depth tests compare with: the triangle's own plane (screen derivatives of the position, set per pixel
+// in LumiBuildInput), which is what the depth texture holds. The vertex normal can lean far from it (normals split at
+// UV seams, custom normals): its plane then misses the real surface and the tests saw steps that are not there (offset
+// rim / AO lines along UV seams).
+static float3 lumiGeoN = float3(0, 0, 1);
+static bool lumiGeoNSet = false;
+float3 LumiPlaneNormalVS(float3 N) { return normalize(LumiWorldToViewDir(lumiGeoNSet ? lumiGeoN : N)); }
+
 float2 LumiWorldToScreenUV(float3 posWS, out float eyeDepth)
 {
     float4 cs = LumiWorldToClip(posWS);
@@ -132,6 +140,7 @@ float LumiSSAO(float3 posWS, float3 N, float eyeDepth, float2 pixel, float valid
     float d0;
     float2 uv0 = LumiWorldToScreenUV(posWS, d0);
     float3 nV = normalize(LumiWorldToViewDir(N));
+    float3 pV = LumiPlaneNormalVS(N);
     float pixPerM = _ScreenParams.y * 0.5 * LumiProjScaleY() / max(eyeDepth, 0.05);
     {
         // early out: 4 depth reads around the pixel. When nothing there is in front of our own surface plane
@@ -143,7 +152,7 @@ float LumiSSAO(float3 posWS, float3 N, float eyeDepth, float2 pixel, float valid
         [unroll] for (int k = 0; k < 4; k++)
         {
             float2 uvS = saturate(uv0 + o * offs[k]);
-            occl = max(occl, LumiPlaneDepth(nV, uv0, eyeDepth, uvS) - LumiSampleSceneEyeDepth(uvS));
+            occl = max(occl, LumiPlaneDepth(pV, uv0, eyeDepth, uvS) - LumiSampleSceneEyeDepth(uvS));
         }
         [branch] if (occl < 0.004 * lumiAvatarScale) return 1;
     }
@@ -154,11 +163,11 @@ float LumiSSAO(float3 posWS, float3 N, float eyeDepth, float2 pixel, float valid
     float softD = max(0.01 * _SSAOSoftness / 0.35, 0.001) * lumiAvatarScale;   // 0.35 = 1 cm, the original range
     float softH = 0.1 + lerp(0.1, 1.5, _SSAOSoftness);
     // multi scale: near (the base radius), mid and far passes, each weighted; the wider ones only cost when used
-    float o = _SSAONearWeight * LumiSSAOPass(posWS, N, t, b, uv0, nV, eyeDepth, R, noise, n, softD, softH, pixPerM);
+    float o = _SSAONearWeight * LumiSSAOPass(posWS, N, t, b, uv0, pV, eyeDepth, R, noise, n, softD, softH, pixPerM);
     [branch] if (mid)
-        o += _SSAOMidWeight * LumiSSAOPass(posWS, N, t, b, uv0, nV, eyeDepth, R * _SSAOMidScale, frac(noise + 0.25), n, softD, softH, pixPerM);
+        o += _SSAOMidWeight * LumiSSAOPass(posWS, N, t, b, uv0, pV, eyeDepth, R * _SSAOMidScale, frac(noise + 0.25), n, softD, softH, pixPerM);
     [branch] if (multi)
-        o += _SSAOFarWeight * LumiSSAOPass(posWS, N, t, b, uv0, nV, eyeDepth, R * _SSAOFarScale, frac(noise + 0.5), n, softD, softH, pixPerM);
+        o += _SSAOFarWeight * LumiSSAOPass(posWS, N, t, b, uv0, pV, eyeDepth, R * _SSAOFarScale, frac(noise + 0.5), n, softD, softH, pixPerM);
     // view angle correction: surfaces seen edge on catch their own neighbours as occluders and turn too dark
     o *= lerp(1.0, smoothstep(0.0, 0.45, saturate(nV.z)), _SSAOViewFix);
 
@@ -235,7 +244,7 @@ float LumiSilhouetteMask(float3 N, float2 screenUV, float eyeDepth, float validi
     float2 dn = dot(nV.xy, nV.xy) > 1e-6 ? normalize(nV.xy) : float2(0, 1);
     float px = clamp(0.006 * lumiAvatarScale * 0.5 * LumiProjScaleY() / max(eyeDepth, 0.05) * _ScreenParams.y, 1.0, 12.0);
     float2 uv = saturate(screenUV + dn * px / _ScreenParams.xy);
-    float diff = LumiSampleSceneEyeDepth(uv) - LumiPlaneDepth(normalize(nV), screenUV, eyeDepth, uv);
+    float diff = LumiSampleSceneEyeDepth(uv) - LumiPlaneDepth(LumiPlaneNormalVS(N), screenUV, eyeDepth, uv);
     return smoothstep(0.1, 0.25, diff / lumiAvatarScale) * validity;
 }
 
@@ -258,7 +267,7 @@ float LumiOffsetRim(float3 N, float3 L, float2 screenUV, float eyeDepth, float N
         float px = _OffsetRimWidth * 0.01 * lumiAvatarScale * 0.5 * LumiProjScaleY() / max(eyeDepth, 0.05) * _ScreenParams.y;
         px = min(px, _OffsetRimMaxPx);
         float2 uv = saturate(screenUV + dir * px / _ScreenParams.xy);
-        float diff = LumiSampleSceneEyeDepth(uv) - LumiPlaneDepth(normalize(nV), screenUV, eyeDepth, uv);
+        float diff = LumiSampleSceneEyeDepth(uv) - LumiPlaneDepth(LumiPlaneNormalVS(N), screenUV, eyeDepth, uv);
         float th = _OffsetRimThreshold * lumiAvatarScale;
         r = smoothstep(th * (1.0 - _OffsetRimSoftness * 0.9), th, diff);
     }

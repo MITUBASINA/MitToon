@@ -298,6 +298,12 @@ LumiInputData LumiBuildInput(v2f i, float facing)
     d.pixelPos = i.pos.xy;
     d.eyeDepth = LumiEyeDepth(i.posWS);
     d.facing = facing;
+    {
+        // the triangle's plane for the depth tests (see LumiPlaneNormalVS); the position is planar on a triangle
+        float3 gn = cross(ddy(i.posWS), ddx(i.posWS));
+        lumiGeoNSet = dot(gn, gn) > 1e-30;
+        lumiGeoN = lumiGeoNSet ? normalize(gn) : float3(0, 0, 1);
+    }
     return d;
 }
 
