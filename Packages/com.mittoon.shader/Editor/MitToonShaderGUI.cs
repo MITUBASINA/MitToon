@@ -66,17 +66,6 @@ namespace MitToon.Editor
         };
 
 
-        const string LightVolumesInclude = "Packages/red.sim.lightvolumes/Shaders/LightVolumes.cginc";
-        static bool? lvInstalled;
-        public static bool LightVolumesInstalled
-        {
-            get
-            {
-                if (lvInstalled == null) lvInstalled = System.IO.File.Exists(System.IO.Path.GetFullPath(LightVolumesInclude));
-                return lvInstalled.Value;
-            }
-        }
-
         MaterialEditor me;
         MaterialProperty[] props;
         bool collecting;
@@ -1218,9 +1207,6 @@ namespace MitToon.Editor
                 Prop("_LVLite");
                 Info("通常ボリューム = ワールドに焼き込まれた光、追加ボリューム = 動く光や照明演出、ポイントライトボリューム = ライトボリューム製の点光源 / スポット / エリアライトです。ポイントライトは 1 灯ずつ陰影とハイライトを計算します。\nデバッグ表示を「ライトボリューム」にすると受けている光を確認できます (紫 = ボリュームの外)。",
                      "Regular = light baked into the world, Additive = moving / show lights, Point Light Volumes = light volume point / spot / area lights, each shaded with its own highlight.\nSet Debug View to Light Volume to see what is received (purple = outside any volume).", MessageType.None);
-                if (!collecting && !Searching && !LightVolumesInstalled)
-                    Info("VRC Light Volumes パッケージ (red.sim.lightvolumes) が見つからないため無効化されます。VCC で追加してください。",
-                         "The VRC Light Volumes package (red.sim.lightvolumes) is missing, so this is disabled. Add it with VCC.", MessageType.Warning);
                 EndModule();
             }
             if (Module("spherenormal", "球面法線 (顔の影を滑らかに)", "Spherical Normal (smooth face)", "_UseSphereNormal", true))
@@ -1430,6 +1416,10 @@ namespace MitToon.Editor
                  "Uses the camera depth texture. Worlds without a shadowed directional light have no depth, and these effects then turn off by themselves. To use them in every world, add a depth light with the button below (+1 light, the same trick as Poiyomi's DepthGet). Note: with the depth light, viewers render the depth of the whole world once more, which costs a lot of FPS in heavy worlds.");
                 if (GUILayout.Button(T("このマテリアルのアバターに深度ライトを追加", "Add Depth Light to avatars using this material")))
                     MitToonDepthLight.AddForMaterials(me.targets.Cast<Material>().ToArray());
+                MitToonBuildOptimizer.DepthLightAuto = EditorGUILayout.ToggleLeft(
+                    T("アップロード時、深度を使うマテリアルが無ければ深度ライトを外す", "On upload, remove the depth light when no material uses depth"), MitToonBuildOptimizer.DepthLightAuto);
+                MitToonBuildOptimizer.StripUnused = EditorGUILayout.ToggleLeft(
+                    T("アップロード時、オフの機能のテクスチャを外す (軽量化)", "On upload, unlink textures of features that are off (lighter)"), MitToonBuildOptimizer.StripUnused);
             }
             EndModule();
         }
@@ -2315,7 +2305,6 @@ namespace MitToon.Editor
             {
                 if (!m.HasProperty(prop)) continue;
                 bool on = m.GetFloat(prop) > 0.5f;
-                if (kw == "_LUMI_LIGHTVOLUMES" && !LightVolumesInstalled) on = false;   // keep the shader compiling without the package
                 if (on) m.EnableKeyword(kw); else m.DisableKeyword(kw);
             }
             // rim lights 1-3 share one keyword

@@ -75,7 +75,7 @@ float4 LumiComputeScreenPos(float4 posCS) { return ComputeScreenPos(posCS); }
         #define VRCLV_DISABLE_POINT_COOKIES
         #define VRCLV_DISABLE_SPOT_COOKIES
     #endif
-    #include "Packages/red.sim.lightvolumes/Shaders/LightVolumes.cginc"
+    #include "ThirdParty/LightVolumes/LightVolumes.cginc"   // bundled copy (MIT, RED_SIM): works without the package
 #endif
 static float  lumiLVActive = 0;
 static float3 lumiL0 = 0, lumiL1r = 0, lumiL1g = 0, lumiL1b = 0;

@@ -32,7 +32,7 @@ namespace MitToon.Editor
         {
             F(m, "_AmbientShape", 0.6f); F(m, "_EnvNormalize", 0.5f); F(m, "_VirtualKeyLight", 1); F(m, "_SpecEnergyComp", 1);
             F(m, "_ReflCubeMode", 0); F(m, "_LightSoftLimit", 0.5f);
-            F(m, "_UseLightVolumes", MitToonShaderGUI.LightVolumesInstalled ? 1 : 0);
+            F(m, "_UseLightVolumes", 1);
         }
 
         // Style presets start from the shader defaults of every look related property, so switching styles never leaves
