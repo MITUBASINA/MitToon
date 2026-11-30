@@ -336,7 +336,7 @@ float4 fragBase(v2f i, float facing : VFACE) : SV_Target
     [branch] if (lumiFXUse) LumiFXRead(d.screenUV, d.eyeDepth, d.pixelPos);
 #endif
 #if defined(_LUMI_LIGHTVOLUMES) && defined(UNITY_PASS_FORWARDBASE)
-    LumiSetupAmbient(i.lv0, i.lv1, i.lv2, s.N, d.viewDirWS, s.f0, 1.0 - s.perceptualRough, true);
+    LumiSetupAmbient(i.lv0, i.lv1, i.lv2, i.posWS, s.N, d.viewDirWS, s.f0, 1.0 - s.perceptualRough, true);
 #endif
 #if defined(UNITY_PASS_FORWARDBASE)
     lumiPL0 = i.probe0.rgb;
@@ -704,7 +704,7 @@ v2fOutline LumiOutlineVertex(appdata v, float widthCm, float zBiasCm, float behi
         // lighting per vertex: the outline is thin, per pixel it repeated the whole ambient analysis
         float4 p0, p1, p2;
         LumiLVVertex(posWS, nWS, p0, p1, p2);
-        LumiSetupAmbient(p0, p1, p2, nWS, 0, 0, 0, false);
+        LumiSetupAmbient(p0, p1, p2, posWS, nWS, 0, 0, 0, false);
         LumiLight ml = LumiGetMainLight();
         LumiGI gi = LumiGatherGI(ml.color, posWS);
         float3 mc = LumiKeepChroma(ml.color, gi.lightChromaKeep);

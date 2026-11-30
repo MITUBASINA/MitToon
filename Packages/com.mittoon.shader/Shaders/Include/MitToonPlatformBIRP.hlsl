@@ -98,8 +98,9 @@ bool LumiLVOn()
 }
 
 // Light volume L0/L1 at a vertex (or at any point), packed into 3 float4 (L0.rgb L1r.x / L1r.yz L1g.xy / L1g.z L1b).
-// Evaluated per vertex: the volumes are low resolution, and per pixel the lookup loops over every volume and
-// every point light volume, which is far too heavy for an avatar.
+// The regular / additive volumes are evaluated per vertex: they are low resolution, and per pixel the lookup loops
+// over every volume. Point light volumes are added per pixel in LumiSetupAmbient: their normal shading and baked
+// shadows are sharp, and per vertex they showed the triangles.
 void LumiLVVertex(float3 posWS, float3 N, out float4 p0, out float4 p1, out float4 p2)
 {
     p0 = 0; p1 = 0; p2 = 0;
@@ -112,44 +113,48 @@ void LumiLVVertex(float3 posWS, float3 N, out float4 p0, out float4 p1, out floa
         float3 pV = lerp(posWS, center, _LVObjectCenter) + N * (_LVNormalOffset * (1.0 - _LVObjectCenter));
         lumiL0 = 0; lumiL1r = 0; lumiL1g = 0; lumiL1b = 0;
     #if VRCLV_VERSION == 3
-        // regular / additive / point light volumes separately, each with its own strength
+        // regular / additive light volumes separately, each with its own strength
         float3 a0 = 0, ar = 0, ag = 0, ab = 0;
         LV_LightVolumeRegularSH(pV, a0, ar, ag, ab);
         LumiLVScaleAdd(_LVRegular, a0, ar, ag, ab);
         a0 = 0; ar = 0; ag = 0; ab = 0;
         LV_LightVolumeAdditiveSH(pV, a0, ar, ag, ab);
         LumiLVScaleAdd(_LVAdditive, a0, ar, ag, ab);
+    #else
+        // other package versions: public API only (one strength for everything, point lights included)
+        LightVolumeSH(posWS, lumiL0, lumiL1r, lumiL1g, lumiL1b, pV - posWS, N, _LVPointShading);
+    #endif
+        p0 = float4(lumiL0, lumiL1r.x);
+        p1 = float4(lumiL1r.yz, lumiL1g.xy);
+        p2 = float4(lumiL1g.z, lumiL1b);
+    }
+#endif
+}
+
+// Call once per pixel before shading with the interpolated light volume SH from LumiLVVertex (or once per vertex
+// with its own result). Adds the point light volumes at posWS / N, then saturation, minimum and overall strength.
+// wantSpec: also evaluate the light volume specular (base pass) for the given f0 / smoothness.
+void LumiSetupAmbient(float4 p0, float4 p1, float4 p2, float3 posWS, float3 N, float3 V, float3 f0, float smoothness, bool wantSpec)
+{
+#if defined(_LUMI_LIGHTVOLUMES)
+    if (LumiLVOn())
+    {
+        lumiL0 = p0.rgb; lumiL1r = float3(p0.w, p1.xy); lumiL1g = float3(p1.zw, p2.x); lumiL1b = p2.yzw;
+    #if VRCLV_VERSION == 3
         [branch] if (_LVPointLights > 0.001)
         {
-            a0 = 0; ar = 0; ag = 0; ab = 0;
+            float3 a0 = 0, ar = 0, ag = 0, ab = 0;
             LV_PointLightVolumeSH(posWS, N, _LVPointShading, a0, ar, ag, ab);
             LumiLVScaleAdd(_LVPointLights, a0, ar, ag, ab);
         }
-    #else
-        // other package versions: public API only (one strength for everything)
-        LightVolumeSH(posWS, lumiL0, lumiL1r, lumiL1g, lumiL1b, pV - posWS, N, _LVPointShading);
     #endif
         // saturation / minimum, then overall strength
         float lum = dot(lumiL0, float3(0.2126, 0.7152, 0.0722));
         lumiL0 = max(lerp(lum.xxx, lumiL0, _LVSaturation), 0);
         float3 l1l = lumiL1r * 0.2126 + lumiL1g * 0.7152 + lumiL1b * 0.0722;
         lumiL1r = lerp(l1l, lumiL1r, _LVSaturation); lumiL1g = lerp(l1l, lumiL1g, _LVSaturation); lumiL1b = lerp(l1l, lumiL1b, _LVSaturation);
-        lumiL0 = max(lumiL0, _LVMinBrightness);
-        p0 = float4(lumiL0, lumiL1r.x) * _LVStrength;
-        p1 = float4(lumiL1r.yz, lumiL1g.xy) * _LVStrength;
-        p2 = float4(lumiL1g.z, lumiL1b) * _LVStrength;
-    }
-#endif
-}
-
-// Call once per pixel before shading with the interpolated light volume SH from LumiLVVertex.
-// wantSpec: also evaluate the light volume specular (base pass) for the given f0 / smoothness.
-void LumiSetupAmbient(float4 p0, float4 p1, float4 p2, float3 N, float3 V, float3 f0, float smoothness, bool wantSpec)
-{
-#if defined(_LUMI_LIGHTVOLUMES)
-    if (LumiLVOn())
-    {
-        lumiL0 = p0.rgb; lumiL1r = float3(p0.w, p1.xy); lumiL1g = float3(p1.zw, p2.x); lumiL1b = p2.yzw;
+        lumiL0 = max(lumiL0, _LVMinBrightness) * _LVStrength;
+        lumiL1r *= _LVStrength; lumiL1g *= _LVStrength; lumiL1b *= _LVStrength;
         lumiLVSpec = 0;
         [branch] if (wantSpec && _LVSpecularMode < 1.5 && _LVSpecular > 0.001)
         {
