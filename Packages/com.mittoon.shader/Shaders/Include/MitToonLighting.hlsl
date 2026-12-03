@@ -775,12 +775,12 @@ float3 LumiGlitter(LumiSurface s, LumiInputData d, LumiCtx c, float3 H)
 // 1 when the screen space effects may read the depth texture for this pixel
 float LumiScreenSpaceValidity(LumiInputData d)
 {
-    float v = LumiDepthValidity(d.screenUV, d.eyeDepth);
-    if (_QLodDistance > 0.01 && d.eyeDepth > _QLodDistance) v = 0;   // far away: skip the screen space work
+    bool allowed = !(_QLodDistance > 0.01 && d.eyeDepth > _QLodDistance);   // far away: skip the screen space work
 #if defined(_ALPHABLEND_ON) || defined(_ALPHAPREMULTIPLY_ON)
-    v = 0;   // a blended surface is not in the depth texture (SSAO / contact / depth rim would read what is behind it)
+    allowed = false;   // a blended surface is not in the depth texture (SSAO / contact / depth rim would read what is behind it)
 #endif
-    LumiSSStereoSetup(d.posWS, v);   // VR: the other eye's view of this point (same result in both eyes)
+    float v = allowed ? LumiDepthValidity(d.screenUV, d.eyeDepth) : 0;
+    LumiSSStereoSetup(d.posWS, allowed);   // VR: the other eye's view of this point (same result in both eyes)
     return v;
 }
 
@@ -807,7 +807,7 @@ float3 LumiRimLayers(float3 col, LumiSurface s, LumiInputData d, LumiCtx c, Lumi
     {
         float3 Nr = normalize(lerp(s.Ng, s.N, _RimNormalStrength));
         float r = LumiSmoothBorder(pow(saturate(1.0 - dot(Nr, c.hV)), _RimFresnelPower), _RimBorder, _RimBlur);
-        if (_RimMode > 0.5 && c.depthValidity > 0.5)
+        if (_RimMode > 0.5 && (c.depthValidity > 0.5 || lumiSSBoth))   // (VR: or the other eye reads the depth here)
             r = LumiDepthRimVR(Nr, d.screenUV, d.eyeDepth, _RimDepthWidth, _RimDepthThreshold, c.depthValidity) * lerp(1, r, 0.25);
         r = LumiRimLightMask(r, Nr, c.toonDir, _RimLightDir, _RimShadowMask, _RimBackfaceMask, _RimLitSideOnly, _RimLitSideBlur, lit, d.facing);
         float4 rt = LUMI_SAMPLE(_RimTex, LUMI_TF(_RimTex, uv));

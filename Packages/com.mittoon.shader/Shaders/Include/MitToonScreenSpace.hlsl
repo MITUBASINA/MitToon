@@ -508,12 +508,14 @@ static uint lumiSSOwn = 0, lumiSSOther = 1;
 static float2 lumiSSOUV = 0, lumiSSOPixel = 0;   // the other eye's screen UV / pixel of this point
 static float lumiSSODepth = 1, lumiSSOValid = 0;
 
-// call once per pixel, before the effects (ownValidity: this eye's LumiDepthValidity and the other conditions)
-void LumiSSStereoSetup(float3 posWS, float ownValidity)
+// call once per pixel, before the effects. allowed: the conditions that are the same for both eyes (distance, blending);
+// this eye's own depth validity is not one of them: where this eye cannot read the depth (the outer edge of its view,
+// see LumiStereoOutside) the other eye's result is used, so the effect does not vanish in one eye only.
+void LumiSSStereoSetup(float3 posWS, bool allowed)
 {
 #if defined(LUMI_SS_STEREO)
     lumiSSBoth = false;
-    if (_VRParallax >= 0.999 || ownValidity <= 0.001) return;
+    if (_VRParallax >= 0.999 || !allowed) return;
     lumiSSOwn = unity_StereoEyeIndex; lumiSSOther = 1u - lumiSSOwn;
     unity_StereoEyeIndex = lumiSSOther;   // (the matrices, camera position and depth slice follow the eye index)
     float dep;
