@@ -132,6 +132,7 @@ Shader "MitToon/MitToon Tessellation"
         _FaceSDFMask ("適用マスク (R)|Apply Mask (R)", 2D) = "white" {}
         _FaceSDFBlur ("境界のぼかし|Edge Blur", Range(0.001, 0.2)) = 0.02
         [Toggle] _FaceSDFFlip ("左右反転|Flip Sides", Float) = 0
+        [Toggle] _FaceSDFVertical ("縦方向 (G チャンネル)|Vertical (G Channel)", Float) = 0
         _FaceForward ("顔の正面 (オブジェクト空間)|Face Forward (object space)", Vector) = (0, 0, 1, 0)
         _FaceUp ("顔の上方向 (オブジェクト空間)|Face Up (object space)", Vector) = (0, 1, 0, 0)
         _ShadowColor ("1影の色|1st Shadow Color", Color) = (0.82, 0.76, 0.85, 1)
@@ -150,6 +151,8 @@ Shader "MitToon/MitToon Tessellation"
         // ---------- lilToon mode ----------
         [Toggle(_LUMI_COMPAT)] _CompatShading ("lilToon モード|lilToon Mode", Float) = 0
         [ToggleUI] _URPShading ("URP ライティング (物理ベース)|URP Lighting (physically based)", Float) = 0
+        [Enum(MitToon, 0, lilToon, 1, URP, 2)] _ShadowModel ("影の方式|Shadow Model", Float) = 0
+        [Enum(MitToon, 0, lilToon, 1)] _RimModel ("リムライトの方式|Rim Light Model", Float) = 0
         _URPMixDiffuse ("URP の陰影を混ぜる (自然な立体感)|Mix URP Shading (natural volume)", Range(0, 1)) = 0
         _URPMixSpecular ("URP のハイライトと映り込みを混ぜる|Mix URP Highlights and Reflections", Range(0, 1)) = 0
         _Shadow3rdColor ("3影の色|3rd Shadow Color", Color) = (0, 0, 0, 0)
@@ -370,6 +373,7 @@ Shader "MitToon/MitToon Tessellation"
         _RimBlur ("ぼかし|Blur", Range(0, 1)) = 0.65
         _RimFresnelPower ("フレネル|Fresnel Power", Range(0.01, 50)) = 3.5
         _RimLightDir ("ライト方向の影響|Light Direction", Range(0, 1)) = 0.5
+        _RimDirNarrow ("影側で細くする|Narrow Toward Shadow", Range(0, 1)) = 0
         _RimShadowMask ("影で消す|Shadow Mask", Range(0, 1)) = 0.5
         _RimMainStrength ("メインカラーの乗算|Multiply Main Color", Range(0, 1)) = 0
         _RimNormalStrength ("ノーマルマップ強度|Normal Map Strength", Range(0, 1)) = 1
@@ -394,6 +398,7 @@ Shader "MitToon/MitToon Tessellation"
         _Rim2Blur ("ぼかし|Blur", Range(0, 1)) = 0.3
         _Rim2FresnelPower ("フレネル|Fresnel Power", Range(0.01, 50)) = 3
         _Rim2LightDir ("ライト方向の影響|Light Direction", Range(0, 1)) = 0
+        _Rim2DirNarrow ("影側で細くする|Narrow Toward Shadow", Range(0, 1)) = 0
         _Rim2ShadowMask ("影で消す|Shadow Mask", Range(0, 1)) = 0
         _Rim2MainStrength ("メインカラーの乗算|Multiply Main Color", Range(0, 1)) = 0
         _Rim2NormalStrength ("ノーマルマップ強度|Normal Map Strength", Range(0, 1)) = 1
@@ -415,6 +420,7 @@ Shader "MitToon/MitToon Tessellation"
         _Rim3Blur ("ぼかし|Blur", Range(0, 1)) = 0.3
         _Rim3FresnelPower ("フレネル|Fresnel Power", Range(0.01, 50)) = 3
         _Rim3LightDir ("ライト方向の影響|Light Direction", Range(0, 1)) = 0
+        _Rim3DirNarrow ("影側で細くする|Narrow Toward Shadow", Range(0, 1)) = 0
         _Rim3ShadowMask ("影で消す|Shadow Mask", Range(0, 1)) = 0
         _Rim3MainStrength ("メインカラーの乗算|Multiply Main Color", Range(0, 1)) = 0
         _Rim3NormalStrength ("ノーマルマップ強度|Normal Map Strength", Range(0, 1)) = 1
@@ -692,6 +698,7 @@ Shader "MitToon/MitToon Tessellation"
         [HDR] _OffsetRimColor ("色|Color", Color) = (1, 0.95, 0.9, 1)
         _OffsetRimStrength ("強度|Strength", Range(0, 4)) = 1
         [Enum(Normal,0,Light,1,Vector,2,Normal and Light,3)] _OffsetRimDirMode ("方向|Direction", Float) = 3
+        [ToggleUI] _OffsetRim2D ("2D 風 (法線の影響を受けない)|2D Style (ignores normals)", Float) = 0
         _OffsetRimVector ("方向ベクトル (画面空間)|Direction Vector (screen space)", Vector) = (1, 1, 0, 0)
         _OffsetRimWidth ("幅 (cm)|Width (cm)", Range(0, 3)) = 0.5
         _OffsetRimMaxPx ("最大幅 (px)|Max Width (px)", Range(1, 64)) = 16
@@ -778,7 +785,7 @@ Shader "MitToon/MitToon Tessellation"
         _WorldAdapt ("ワールドの明るさに順応|World Brightness Adaptation", Range(0, 1)) = 0
         _WorldAdaptTarget ("目標の明るさ|Target Brightness", Range(0.05, 2)) = 0.8
         _WorldAdaptRange ("補正の上限 (倍)|Max Correction (x)", Range(1, 8)) = 3
-        [IntRange] _DebugView ("デバッグ表示|Debug View", Range(0, 10)) = 0
+        [IntRange] _DebugView ("デバッグ表示|Debug View", Range(0, 12)) = 0
         _VRParallax ("VR の目ごとの見え方 (リム / マットキャップ / 深度の影など)|VR Per-Eye Looks (rims, matcaps, depth shadows...)", Range(0, 1)) = 0
 
         // ---------- tessellation (used by the Tessellation shader variants only) ----------
@@ -959,6 +966,8 @@ Shader "MitToon/MitToon Tessellation"
             #pragma shader_feature_local _LUMI_SSS
             #pragma shader_feature_local _LUMI_FACESDF
             #pragma shader_feature_local _LUMI_COMPAT
+            #pragma shader_feature_local _LUMI_SHADE_LIL
+            #pragma shader_feature_local _LUMI_RIM_LIL
             #pragma shader_feature_local _LUMI_URPSHADING
             #pragma shader_feature_local _LUMI_BACKLIGHT
             #pragma shader_feature_local _LUMI_ANISO
@@ -1028,6 +1037,8 @@ Shader "MitToon/MitToon Tessellation"
             #pragma shader_feature_local _LUMI_SSS
             #pragma shader_feature_local _LUMI_FACESDF
             #pragma shader_feature_local _LUMI_COMPAT
+            #pragma shader_feature_local _LUMI_SHADE_LIL
+            #pragma shader_feature_local _LUMI_RIM_LIL
             #pragma shader_feature_local _LUMI_URPSHADING
             #pragma shader_feature_local _LUMI_BACKLIGHT
             #pragma shader_feature_local _LUMI_ANISO
@@ -1091,6 +1102,8 @@ Shader "MitToon/MitToon Tessellation"
             #pragma shader_feature_local _LUMI_SSS
             #pragma shader_feature_local _LUMI_FACESDF
             #pragma shader_feature_local _LUMI_COMPAT
+            #pragma shader_feature_local _LUMI_SHADE_LIL
+            #pragma shader_feature_local _LUMI_RIM_LIL
             #pragma shader_feature_local _LUMI_URPSHADING
             #pragma shader_feature_local _LUMI_BACKLIGHT
             #pragma shader_feature_local _LUMI_ANISO
@@ -1133,6 +1146,8 @@ Shader "MitToon/MitToon Tessellation"
             #pragma shader_feature_local _LUMI_DETAIL
             #pragma shader_feature_local _LUMI_PARALLAX
             #pragma shader_feature_local _LUMI_COMPAT
+            #pragma shader_feature_local _LUMI_SHADE_LIL
+            #pragma shader_feature_local _LUMI_RIM_LIL
             #pragma shader_feature_local _LUMI_URPSHADING
             #pragma shader_feature_local _LUMI_DISSOLVE
             #pragma shader_feature_local _LUMI_DISTFADE

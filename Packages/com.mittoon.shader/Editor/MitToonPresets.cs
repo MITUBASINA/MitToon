@@ -113,7 +113,7 @@ namespace MitToon.Editor
             new Preset { id = "mmdpv", category = Style, jp = "MMD 動画風 (明るいセル + 白リム)", en = "MMD Video (bright cel + white rim)", apply = m =>
             {
                 ResetStyle(m);
-                F(m, "_CompatShading", 0); F(m, "_URPShading", 0);   // MitToon's own cel shading (also after a lilToon conversion)
+                F(m, "_CompatShading", 0); F(m, "_URPShading", 0); F(m, "_ShadowModel", 0); F(m, "_RimModel", 0);   // MitToon's own cel shading (also after a lilToon conversion)
                 F(m, "_AutoShadowColor", 0.45f); F(m, "_LightColorMode", 3);
                 F(m, "_ToonAmount", 1); F(m, "_ShadowBlur", 0.03f); F(m, "_Shadow2ndBorder", 0.2f); F(m, "_Shadow2ndBlur", 0.06f);
                 C(m, "_Shadow2ndColor", new Color(0.72f, 0.7f, 0.9f, 0.35f));

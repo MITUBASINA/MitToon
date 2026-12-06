@@ -18,6 +18,10 @@ struct appdata
     float2 uv0     : TEXCOORD0;
     float2 uv1     : TEXCOORD1;
     float4 color   : COLOR;
+#if defined(LUMI_OUTLINE_GS)
+    float4 uvEdge  : TEXCOORD7;   // plane outline bake: x outward angle (tangent plane), y next id along the open edge, z id
+                                  // (0 inside), w = 4 (baked: a mesh without UV7 does not read zeros)
+#endif
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -332,7 +336,7 @@ float4 fragBase(v2f i, float facing : VFACE) : SV_Target
     if (!LumiFXActive()) discard;   // blur off: the FX pass draws nothing
 #endif
 #if defined(LUMI_FX_READ)
-    lumiFXUse = LumiFXActive();
+    lumiFXUse = LumiFXActive() && _DebugView < 10.5;   // (the contact shadow debug views need the terms computed here)
     [branch] if (lumiFXUse) LumiFXRead(d.screenUV, d.eyeDepth, d.pixelPos);
 #endif
 #if defined(_LUMI_LIGHTVOLUMES) && defined(UNITY_PASS_FORWARDBASE)
@@ -643,6 +647,10 @@ struct v2fOutline
     float3 light    : TEXCOORD5;   // outline lighting, per vertex
     float3 lightDir : TEXCOORD6;   // main light + ambient direction (highlight)
     UNITY_SHADOW_COORDS(7)
+#if defined(LUMI_OUTLINE_GS)
+    float4 edgeA    : TEXCOORD8;   // plane outline: the surface point (pulled toward the camera), w = open edge id (0: none)
+    float4 edgeB    : TEXCOORD9;   // ... and pushed out across the edge by the width, w = the next id along the open edge
+#endif
     UNITY_VERTEX_INPUT_INSTANCE_ID
     UNITY_VERTEX_OUTPUT_STEREO
 };
@@ -699,6 +707,26 @@ v2fOutline LumiOutlineVertex(appdata v, float widthCm, float zBiasCm, float behi
     o.uv0 = v.uv0;
     o.normalWS = nWS;
     o.screenPos = ComputeScreenPos(o.pos);
+#if defined(LUMI_OUTLINE_GS)
+    {
+        // plane meshes: the open edges get a band pushed out across the edge (in the mesh's plane), pulled toward the
+        // camera along the view ray (same place on screen) so a strap lying on the body does not sink into it
+        float3 eo = 0;
+        bool onEdge = _OutlinePlane > 0.5 && abs(v.uvEdge.w - 4.0) < 0.5 && v.uvEdge.z > 0.5;
+        if (onEdge)
+        {
+            float3 n0 = normalize(v.normal), t0 = normalize(v.tangent.xyz + 1e-6);
+            float3 bt = cross(n0, t0) * v.tangent.w;
+            float sn, cs; sincos(v.uvEdge.x, sn, cs);
+            eo = normalize(LumiObjectToWorldDir(t0 * cs + bt * sn));
+        }
+        float pull = width * (1.0 - behind) + 0.001 * sc - zBiasCm * 0.01 * sc;
+        float3 a = basePosWS, b = basePosWS + eo * width;
+        float3 cam = LumiGetCameraPositionWS();
+        o.edgeA = float4(a + normalize(cam - a) * pull, onEdge ? v.uvEdge.z : 0.0);
+        o.edgeB = float4(b + normalize(cam - b) * pull, onEdge ? v.uvEdge.y : 0.0);
+    }
+#endif
     LUMI_TRANSFER_FOG(o, o.pos);
     {
         // lighting per vertex: the outline is thin, per pixel it repeated the whole ambient analysis
@@ -723,6 +751,54 @@ v2fOutline vertOutline(appdata v)  { return LumiOutlineVertex(v, _OutlineWidth, 
 // 2nd (outer) outline: drawn outside the 1st one (white + dark double line, glow edge ...)
 // "only outside the body" hides it with the stencil: the 1st outline's Z bias would only push it behind nearby objects (gaps), so only its own applies
 v2fOutline vertOutline2(appdata v) { return LumiOutlineVertex(v, _Outline2Width > 0 ? _OutlineWidth + _Outline2Width : 0, _OutlineZBias * (1.0 - _Outline2Silhouette) + _Outline2ZBias, 1.0); }
+
+#if defined(LUMI_OUTLINE_GS)
+// plane meshes: the normal outline as usual plus a band across each open edge (baked direction). The pass then runs
+// with Cull Off so the band shows from both sides; the shell's culling (Cull Front) is done here instead.
+v2fOutline LumiOutlineEdgeVert(v2fOutline v, float3 p)
+{
+    v.posWS = p;
+    v.pos = LumiPerspectiveRemoval(UnityWorldToClipPos(p));
+    v.screenPos = ComputeScreenPos(v.pos);
+    LUMI_TRANSFER_FOG(v, v.pos);
+    return v;
+}
+
+[maxvertexcount(15)]
+void geomOutline(triangle v2fOutline i[3], inout TriangleStream<v2fOutline> s)
+{
+    if (_OutlinePlane < 0.5)
+    {
+        s.Append(i[0]); s.Append(i[1]); s.Append(i[2]);
+        return;
+    }
+    UNITY_SETUP_INSTANCE_ID(i[0]);
+    // shell: drawn only when it faces away from the camera (Unity's front face: cross(b - a, c - a) toward the viewer)
+    float3 fn = cross(i[1].posWS - i[0].posWS, i[2].posWS - i[0].posWS) * unity_WorldTransformParams.w;
+    if (dot(fn, LumiGetCameraPositionWS() - i[0].posWS) < 0)
+    {
+        s.Append(i[0]); s.Append(i[1]); s.Append(i[2]);
+        s.RestartStrip();
+    }
+    // bands only on triangles the main pass draws (its Cull): a layered strap (front and back sheets close together)
+    // must not show the hidden sheet's edges through the front one (the bands are pulled toward the camera)
+    float3 sn = cross(i[1].edgeA.xyz - i[0].edgeA.xyz, i[2].edgeA.xyz - i[0].edgeA.xyz) * unity_WorldTransformParams.w;
+    bool triFront = dot(sn, LumiGetCameraPositionWS() - i[0].edgeA.xyz) > 0;
+    if (_Cull > 0.5 && (_Cull > 1.5) != triFront) return;
+    // bands on the open edges: the two ends follow each other along an open edge (not a diagonal between two edge points)
+    [unroll] for (int e = 0; e < 3; e++)
+    {
+        v2fOutline va = i[e], vb = i[(e + 1) % 3];
+        if (va.edgeA.w < 0.5 || vb.edgeA.w < 0.5) continue;
+        if (abs(va.edgeB.w - vb.edgeA.w) > 0.5 && abs(vb.edgeB.w - va.edgeA.w) > 0.5) continue;
+        s.Append(LumiOutlineEdgeVert(va, va.edgeA.xyz));
+        s.Append(LumiOutlineEdgeVert(va, va.edgeB.xyz));
+        s.Append(LumiOutlineEdgeVert(vb, vb.edgeA.xyz));
+        s.Append(LumiOutlineEdgeVert(vb, vb.edgeB.xyz));
+        s.RestartStrip();
+    }
+}
+#endif
 
 float4 LumiOutlineColor(v2fOutline i, float4 color, float mainBlend, float lighting, bool highlight)
 {

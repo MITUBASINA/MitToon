@@ -256,8 +256,8 @@ float LumiOffsetRim(float3 N, float3 L, float2 screenUV, float eyeDepth, float N
     float2 dl = dot(lV.xy, lV.xy) > 1e-6 ? normalize(lV.xy) : float2(0, 1);
     float2 dv = dot(_OffsetRimVector.xy, _OffsetRimVector.xy) > 1e-6 ? normalize(_OffsetRimVector.xy) : float2(0, 1);
     float2 dir; float facing;
-    if (_OffsetRimDirMode < 0.5)      { dir = dn; facing = 1; }
-    else if (_OffsetRimDirMode < 1.5) { dir = dl; facing = 1; }
+    if (_OffsetRim2D > 0.5 || (_OffsetRimDirMode > 0.5 && _OffsetRimDirMode < 1.5)) { dir = dl; facing = 1; }   // 2D: always toward the light
+    else if (_OffsetRimDirMode < 0.5) { dir = dn; facing = 1; }
     else if (_OffsetRimDirMode < 2.5) { dir = dv; facing = 1; }
     else                              { dir = dn; facing = saturate(dot(dn, dl) * 0.75 + 0.5); }
 
@@ -353,6 +353,10 @@ void LumiFXRead(float2 screenUV, float eyeDepth, float2 pixel)
     float rot = (p.x * 0.25 + p.y * 0.5) * 6.2831853;
     float4 g0 = LUMI_GRAB_SAMPLE4(LumiGrabUV(screenUV));
     float w0 = step(abs(g0.a - LUMI_FX_MARK), 0.02);
+    // our own pixel must hold the FX pass's terms (it drew this very surface just before the grab). Without them the
+    // grab does not have this view (a VR eye whose grab slice was not filled: the shadows vanished in that eye only):
+    // compute the terms here instead of reading "no shadow" from it
+    lumiFXUse = w0 > 0.5;   // (no early return: the quad smoothing below needs every pixel of the quad)
     float3 sum = g0.rgb * w0; float wsum = w0;
     const int N = 16;
     [unroll] for (int k = 0; k < N; k++)
@@ -507,6 +511,7 @@ static bool lumiSSBoth = false;   // the other eye sees this point too: average 
 static uint lumiSSOwn = 0, lumiSSOther = 1;
 static float2 lumiSSOUV = 0, lumiSSOPixel = 0;   // the other eye's screen UV / pixel of this point
 static float lumiSSODepth = 1, lumiSSOValid = 0;
+static float2 lumiDbgCS = float2(1, -1);   // contact shadow per eye, for the debug view
 
 // call once per pixel, before the effects. allowed: the conditions that are the same for both eyes (distance, blending);
 // this eye's own depth validity is not one of them: where this eye cannot read the depth (the outer edge of its view,
@@ -547,7 +552,8 @@ float LumiSSAOVR(float3 posWS, float3 N, float eyeDepth, float2 pixel, float val
 float LumiContactShadowVR(float3 posWS, float3 N, float3 L, float eyeDepth, float2 pixel, float validity, float mask)
 {
     float r = LumiContactShadow(posWS, N, L, eyeDepth, pixel, validity, mask);
-    LUMI_SS_OTHER_EYE(r, validity, LumiContactShadow(posWS, N, L, lumiSSODepth, lumiSSOPixel, lumiSSOValid, mask))
+    lumiDbgCS = float2(r, -1);   // (debug view: this eye's own result, the other eye's; -1 = not computed)
+    LUMI_SS_OTHER_EYE(r, validity, (lumiDbgCS.y = LumiContactShadow(posWS, N, L, lumiSSODepth, lumiSSOPixel, lumiSSOValid, mask)))
     return r;
 }
 float LumiWorldShadowVR(float3 posWS, float3 N, float eyeDepth, float2 pixel, float validity)

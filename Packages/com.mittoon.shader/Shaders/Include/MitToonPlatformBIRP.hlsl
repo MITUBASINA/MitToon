@@ -344,7 +344,9 @@ bool LumiStereoOutside(float2 uv)
 {
 #if defined(UNITY_STEREO_INSTANCING_ENABLED) || defined(UNITY_STEREO_MULTIVIEW_ENABLED) || defined(UNITY_SINGLE_PASS_STEREO)
     #if defined(UNITY_SINGLE_PASS_STEREO)
-    float4 so = unity_StereoScaleOffset[unity_StereoEyeIndex];
+    // (no relative index: fxc fails on it in the FX pass, "relative index temp register ... uninitialized", and the
+    // broken FX pass left the right eye without the blurred terms)
+    float4 so = unity_StereoEyeIndex == 0 ? unity_StereoScaleOffset[0] : unity_StereoScaleOffset[1];
     uv = (uv - so.zw) / so.xy;
     #endif
     float2 ndc = float2(uv.x * 2.0 - 1.0, (uv.y * 2.0 - 1.0) * _ProjectionParams.x);

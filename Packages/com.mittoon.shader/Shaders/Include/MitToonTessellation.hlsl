@@ -19,6 +19,9 @@ struct LumiTessCP
     float2 uv1     : TEXCOORD1;
     float4 color   : COLOR;
     float2 mask    : TEXCOORD2;   // x: tessellation mask, y: locked (border vertex, see below)
+#if defined(LUMI_OUTLINE_GS)
+    float4 uvEdge  : TEXCOORD7;
+#endif
 #if defined(LUMI_TESS_INSTANCING)
     uint instID    : TEXCOORD3;
 #endif
@@ -43,6 +46,9 @@ struct LumiTessIn
     float2 uv1      : TEXCOORD1;
     float4 color    : COLOR;
     float4 tessData : TEXCOORD6;
+#if defined(LUMI_OUTLINE_GS)
+    float4 uvEdge   : TEXCOORD7;
+#endif
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -57,6 +63,9 @@ LumiTessCP tessVert(LumiTessIn v)
     o.uv0 = v.uv0;
     o.uv1 = v.uv1;
     o.color = v.color;
+#if defined(LUMI_OUTLINE_GS)
+    o.uvEdge = v.uvEdge;
+#endif
     o.mask.x = _TessMask.SampleLevel(sampler_trilinear_repeat, LUMI_TF(_TessMask, muv), 0).r;
     o.mask.y = baked * step(0.5, v.tessData.z);
 #if defined(LUMI_TESS_INSTANCING)
@@ -149,6 +158,9 @@ appdata LumiTessInterpolate(const OutputPatch<LumiTessCP, 3> p, float3 bc)
     v.uv0 = LUMI_TESS_BARY(uv0);
     v.uv1 = LUMI_TESS_BARY(uv1);
     v.color = LUMI_TESS_BARY(color);
+#if defined(LUMI_OUTLINE_GS)
+    v.uvEdge = LUMI_TESS_BARY(uvEdge);
+#endif
     // Phong tessellation: project onto each corner's tangent plane and blend, rounding the silhouette
     if (_TessPhong > 0.001)
     {

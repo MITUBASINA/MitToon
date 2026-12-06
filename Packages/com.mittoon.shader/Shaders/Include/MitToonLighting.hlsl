@@ -178,15 +178,21 @@ float LumiToonX(LumiSurface s, float NoL, float shadow)
 
 // ---- Direct specular (GGX / hair / sheen / clear coat) ---------------------
 #if defined(_LUMI_RIM)
-// light direction, shadow, back face and "lit side only" weighting shared by both rim lights
-float LumiRimLightMask(float r, float3 Nr, float3 toonDir, float lightDir, float shadowMask, float backMask, float litSide, float litBlur, float lit, float facing)
+// light direction, shadow, back face and "lit side only" weighting shared by both rim lights (NoL: the normal against the light)
+float LumiRimLightMask(float r, float NoL, float lightDir, float shadowMask, float backMask, float litSide, float litBlur, float lit, float facing)
 {
-    float NoL = dot(Nr, toonDir);
     r *= lerp(1, saturate(NoL * 0.5 + 0.5) * 1.5, lightDir);
     r *= lerp(1, smoothstep(-litBlur * 0.5, litBlur * 0.5, NoL), litSide);
     r *= lerp(1, lit, shadowMask);
     if (facing < 0) r *= 1.0 - backMask;
     return r;
+}
+// "narrow toward the shadow": the light direction thins the rim before its border (the width shrinks toward the shadow
+// side and is gone on it) instead of only dimming a rim of the same width
+float LumiRimNarrow(float NoL, float k)
+{
+    float x = saturate(NoL * 0.5 + 0.5);
+    return lerp(1.0, x * x, k);
 }
 // 0 add, 1 screen, 2 multiply, 3 replace
 float3 LumiRimBlend(float3 col, float3 rc, float a, float mode)
@@ -365,8 +371,8 @@ float3 LumiTransmission(LumiSurface s, LumiCtx c, float3 L, float3 lightColor, f
     return o;
 }
 
-#if defined(_LUMI_COMPAT)
-// ---- lilToon mode: lilToon (MIT) style light and shadow maths, so a material switched from lilToon keeps roughly its look
+#if defined(_LUMI_COMPAT) || defined(_LUMI_SHADE_LIL) || defined(_LUMI_RIM_LIL)
+// ---- lilToon mode (also the lilToon shadow / rim models): lilToon (MIT) style light and shadow maths, so a material switched from lilToon keeps roughly its look
 float LumiCompatToon(float v, float border, float blur, float range)
 {
     float bMin = saturate(border - blur * 0.5 - range), bMax = saturate(border + blur * 0.5);
@@ -710,11 +716,18 @@ float3 LumiShadeAdditional(LumiSurface s, LumiInputData d, LumiCtx c, LumiLight 
     float coatAtten;
     float3 spec = LumiDirectSpecular(s, c, L, lc * light.shadowAttenuation, s.uvMain, coatAtten);
     float3 diffA = lerp(pbr, toon, _ToonAmount);
-    [branch] if (_URPMixDiffuse + _URPMixSpecular > 0.001)
+#if defined(_LUMI_SHADE_LIL) && !defined(_LUMI_COMPAT)
+    {
+        float mixA;   // lilToon shadow model: lilToon's shading of an extra light (MitToon's light limits)
+        diffA = LumiCompatShading(s, d, L, L, lc * light.shadowAttenuation, 0, light.shadowAttenuation, false, mixA);
+    }
+#endif
+    float urpDiff = _ShadowModel > 1.5 ? 1.0 : _URPMixDiffuse;
+    [branch] if (urpDiff + _URPMixSpecular > 0.001)
     {
         LumiURPBRDF ub = LumiURPInit(s);
         float3 radU = lc * light.shadowAttenuation * saturate(dot(s.N, L));
-        diffA = lerp(diffA, ub.diffuse * radU, _URPMixDiffuse);
+        diffA = lerp(diffA, ub.diffuse * radU, urpDiff);
         spec = lerp(spec, LumiURPSpecularTerm(ub, s.N, c.V, L) * radU, _URPMixSpecular);
     }
     float3 col = diffA * coatAtten + spec;
@@ -802,14 +815,27 @@ float3 LumiRimLayers(float3 col, LumiSurface s, LumiInputData d, LumiCtx c, Lumi
     // ---- Rim lights 1 / 2 / 3 (one keyword, each with its own switch)
     // the emissive part of each rim is collected here and added with the emission (glows the same in any world)
     rimEmis = 0;
-#if defined(_LUMI_RIM) && !defined(_LUMI_COMPAT)
+#if defined(_LUMI_RIM) && !defined(_LUMI_COMPAT) && defined(_LUMI_RIM_LIL)
+    // lilToon rim model: lilToon's rim maths (the light direction narrows the rim, shadow side rim on rim 1) over the
+    // MitToon shading, with MitToon's light colour and lit / shadow
+    [branch] if (_UseRim > 0.5)
+        col = LumiCompatRim(col, s, d, c.hV, c.toonDir, c.litLight, lit, _RimNormalStrength, _RimFresnelPower, _RimBorder, _RimBlur, _RimBackfaceMask, _RimShadowMask,
+                         _RimMainStrength, _RimEnableLighting, _RimColor, LUMI_SAMPLE(_RimTex, LUMI_TF(_RimTex, uv)), _RimBlendMode, _RimLightDir, 1);
+    [branch] if (_UseRim2 > 0.5)
+        col = LumiCompatRim(col, s, d, c.hV, c.toonDir, c.litLight, lit, _Rim2NormalStrength, _Rim2FresnelPower, _Rim2Border, _Rim2Blur, _Rim2BackfaceMask, _Rim2ShadowMask,
+                         _Rim2MainStrength, _Rim2EnableLighting, _Rim2Color, LUMI_SAMPLE(_Rim2Tex, LUMI_TF(_Rim2Tex, uv)), _Rim2BlendMode, _Rim2LightDir, 0);
+    [branch] if (_UseRim3 > 0.5)
+        col = LumiCompatRim(col, s, d, c.hV, c.toonDir, c.litLight, lit, _Rim3NormalStrength, _Rim3FresnelPower, _Rim3Border, _Rim3Blur, _Rim3BackfaceMask, _Rim3ShadowMask,
+                         _Rim3MainStrength, _Rim3EnableLighting, _Rim3Color, LUMI_SAMPLE(_Rim3Tex, LUMI_TF(_Rim3Tex, uv)), _Rim3BlendMode, _Rim3LightDir, 0);
+#elif defined(_LUMI_RIM) && !defined(_LUMI_COMPAT)
     [branch] if (_UseRim > 0.5)
     {
         float3 Nr = normalize(lerp(s.Ng, s.N, _RimNormalStrength));
-        float r = LumiSmoothBorder(pow(saturate(1.0 - dot(Nr, c.hV)), _RimFresnelPower), _RimBorder, _RimBlur);
+        float NoL = dot(Nr, c.toonDir);
+        float r = LumiSmoothBorder(pow(saturate(1.0 - dot(Nr, c.hV)), _RimFresnelPower) * LumiRimNarrow(NoL, _RimDirNarrow), _RimBorder, _RimBlur);
         if (_RimMode > 0.5 && (c.depthValidity > 0.5 || lumiSSBoth))   // (VR: or the other eye reads the depth here)
             r = LumiDepthRimVR(Nr, d.screenUV, d.eyeDepth, _RimDepthWidth, _RimDepthThreshold, c.depthValidity) * lerp(1, r, 0.25);
-        r = LumiRimLightMask(r, Nr, c.toonDir, _RimLightDir, _RimShadowMask, _RimBackfaceMask, _RimLitSideOnly, _RimLitSideBlur, lit, d.facing);
+        r = LumiRimLightMask(r, NoL, _RimLightDir, _RimShadowMask, _RimBackfaceMask, _RimLitSideOnly, _RimLitSideBlur, lit, d.facing);
         float4 rt = LUMI_SAMPLE(_RimTex, LUMI_TF(_RimTex, uv));
         float3 rb = LumiRimHue(_RimColor.rgb, _RimHueSpeed) * rt.rgb * lerp(1, s.albedo, _RimMainStrength);
         float ra = saturate(r) * _RimColor.a * rt.a;
@@ -819,8 +845,9 @@ float3 LumiRimLayers(float3 col, LumiSurface s, LumiInputData d, LumiCtx c, Lumi
     [branch] if (_UseRim2 > 0.5)
     {
         float3 Nr = normalize(lerp(s.Ng, s.N, _Rim2NormalStrength));
-        float r = LumiSmoothBorder(pow(saturate(1.0 - dot(Nr, c.hV)), _Rim2FresnelPower), _Rim2Border, _Rim2Blur);
-        r = LumiRimLightMask(r, Nr, c.toonDir, _Rim2LightDir, _Rim2ShadowMask, _Rim2BackfaceMask, _Rim2LitSideOnly, _Rim2LitSideBlur, lit, d.facing);
+        float NoL = dot(Nr, c.toonDir);
+        float r = LumiSmoothBorder(pow(saturate(1.0 - dot(Nr, c.hV)), _Rim2FresnelPower) * LumiRimNarrow(NoL, _Rim2DirNarrow), _Rim2Border, _Rim2Blur);
+        r = LumiRimLightMask(r, NoL, _Rim2LightDir, _Rim2ShadowMask, _Rim2BackfaceMask, _Rim2LitSideOnly, _Rim2LitSideBlur, lit, d.facing);
         float4 rt = LUMI_SAMPLE(_Rim2Tex, LUMI_TF(_Rim2Tex, uv));
         float3 rb = LumiRimHue(_Rim2Color.rgb, _Rim2HueSpeed) * rt.rgb * lerp(1, s.albedo, _Rim2MainStrength);
         float ra = saturate(r) * _Rim2Color.a * rt.a;
@@ -830,8 +857,9 @@ float3 LumiRimLayers(float3 col, LumiSurface s, LumiInputData d, LumiCtx c, Lumi
     [branch] if (_UseRim3 > 0.5)
     {
         float3 Nr = normalize(lerp(s.Ng, s.N, _Rim3NormalStrength));
-        float r = LumiSmoothBorder(pow(saturate(1.0 - dot(Nr, c.hV)), _Rim3FresnelPower), _Rim3Border, _Rim3Blur);
-        r = LumiRimLightMask(r, Nr, c.toonDir, _Rim3LightDir, _Rim3ShadowMask, _Rim3BackfaceMask, _Rim3LitSideOnly, _Rim3LitSideBlur, lit, d.facing);
+        float NoL = dot(Nr, c.toonDir);
+        float r = LumiSmoothBorder(pow(saturate(1.0 - dot(Nr, c.hV)), _Rim3FresnelPower) * LumiRimNarrow(NoL, _Rim3DirNarrow), _Rim3Border, _Rim3Blur);
+        r = LumiRimLightMask(r, NoL, _Rim3LightDir, _Rim3ShadowMask, _Rim3BackfaceMask, _Rim3LitSideOnly, _Rim3LitSideBlur, lit, d.facing);
         float4 rt = LUMI_SAMPLE(_Rim3Tex, LUMI_TF(_Rim3Tex, uv));
         float3 rb = LumiRimHue(_Rim3Color.rgb, _Rim3HueSpeed) * rt.rgb * lerp(1, s.albedo, _Rim3MainStrength);
         float ra = saturate(r) * _Rim3Color.a * rt.a;
@@ -846,8 +874,14 @@ float3 LumiOffsetRimLayer(float3 col, LumiSurface s, LumiInputData d, LumiCtx c,
     offRimEmis = 0;
 #if defined(_LUMI_OFFSETRIM)
     {
-        float r = LumiOffsetRimVR(s.N, c.toonDir, d.screenUV, d.eyeDepth, c.hNoV, c.depthValidity);
-        r *= lerp(1, saturate((1.0 - c.hNoV) * 2.0), _OffsetRimFacing);
+        // 2D style: the mesh's own normal (no normal map / custom normals) only for the depth fallback, the rim
+        // always steps toward the light, and its lighting is the flat lit side (no facing, no shadow mask)
+        bool rim2D = _OffsetRim2D > 0.5;
+        float3 rimN = rim2D ? normalize(d.normalWS) : s.N;
+        float rimNoV = rim2D ? saturate(dot(rimN, c.hV)) : c.hNoV;
+        float3 rimLN = rim2D ? c.toonDir : s.N;
+        float r = LumiOffsetRimVR(rimN, c.toonDir, d.screenUV, d.eyeDepth, rimNoV, c.depthValidity);
+        if (!rim2D) r *= lerp(1, saturate((1.0 - c.hNoV) * 2.0), _OffsetRimFacing);
         r *= saturate(1.0 - d.eyeDepth / max(_OffsetRimFadeEnd, 0.01));
         if (d.facing < 0) r = 0;
         float3 baseC = _OffsetRimColor.rgb;
@@ -861,15 +895,15 @@ float3 LumiOffsetRimLayer(float3 col, LumiSurface s, LumiInputData d, LumiCtx c,
         // lit rim: lit by what reaches its side (lights + ambient SH / Light Volumes along the normal), split into
         // brightness (strongest channel) and hue, so the rim keeps its own brightness when only the colour is taken over
         float3 rc = baseC * _OffsetRimStrength * lerp(1, s.albedo, _OffsetRimAlbedo);
-        float3 rl = LumiRimEnvLight(gi, c, mainColor, s.N, 1.0);
+        float3 rl = LumiRimEnvLight(gi, c, mainColor, rimLN, 1.0);
         float peak = max(rl.r, max(rl.g, rl.b));
         // the hue comes from the light before the body's colour reduction (dark worlds wash the ambient out for the
         // shading, a rim should still pick up the world's colour); near black it fades to white instead of noise
-        float3 raw = mainLightColor * saturate(dot(s.N, c.toonDir) * 0.5 + 0.5) + LumiGIIrradianceRaw(gi, s.N);
+        float3 raw = mainLightColor * saturate(dot(rimLN, c.toonDir) * 0.5 + 0.5) + LumiGIIrradianceRaw(gi, rimLN);
         float rawPeak = max(raw.r, max(raw.g, raw.b));
         float3 hue = lerp(1.0, raw / max(rawPeak, 1e-4), saturate(rawPeak * 20.0));
         rc *= lerp(1, peak, _OffsetRimLightInfluence) * lerp(1, hue, _OffsetRimEnvInfluence);
-        col += rc * (r * lerp(1, lit, _OffsetRimShadowMask) * _OffsetRimColor.a * (1.0 - _OffsetRimEmission));
+        col += rc * (r * (rim2D ? 1.0 : lerp(1, lit, _OffsetRimShadowMask)) * _OffsetRimColor.a * (1.0 - _OffsetRimEmission));
         // emissive rim: glows the same in any world (added after world adaptation, like emission)
         float blink = sin(_Time.y * _OffsetRimBlink.y + _OffsetRimBlink.z) * 0.5 + 0.5;
         if (_OffsetRimBlink.w > 0.5) blink = step(0.5, blink);
@@ -1078,9 +1112,18 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
         float sdf = _FaceSDFTex.Sample(sampler_linear_clamp, suv).r;
         float th = 1.0 - (dot(fwd, Lh) * 0.5 + 0.5);
         faceLit = LumiSmoothBorder(sdf, th, _FaceSDFBlur);
+        if (_FaceSDFVertical > 0.5)
+        {
+            // G: the light's height above the face's horizon, 0 (level or below) to 1 (straight overhead); not mirrored
+            float thV = asin(saturate(dot(c.toonDir, up))) * (2.0 / 3.14159265);
+            float sdfV = _FaceSDFTex.Sample(sampler_linear_clamp, d.uv0).g;
+            faceLit = min(faceLit, LumiSmoothBorder(sdfV, thV, _FaceSDFBlur));
+        }
         faceMask = LUMI_SAMPLE(_FaceSDFMask, LUMI_TF(_FaceSDFMask, uv)).r;
-        float xShade = max(_Shadow2ndBorder + _Shadow2ndBlur, _ShadowBorder - _ShadowBlur) + 0.01;
-        float xFace0 = lerp(xShade, 1.0, faceLit);
+        // shaded face: inside the 1st shadow, above the 2nd shadow where it can be (a 2nd shadow set above the 1st
+        // border, e.g. border 1 / blur 1, must not push the "shade" value onto the lit side: the face never shaded)
+        float xShade = min(max(_Shadow2ndBorder + _Shadow2ndBlur, _ShadowBorder - _ShadowBlur) + 0.01, _ShadowBorder - max(_ShadowBlur, 0.001) - 0.01);
+        float xFace0 = lerp(xShade, max(1.0, _ShadowBorder + _ShadowBlur + 0.01), faceLit);
         toonX = lerp(toonX, xFace0 * lerp(1, shadow, _ReceiveShadowStrength), faceMask);
         toonX0 = lerp(toonX0, xFace0, faceMask);
     }
@@ -1207,7 +1250,8 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
     envBRDF *= 1.0 + _RichGloss * 2.0 * fresG * (1.0 - s.perceptualRough * 0.7);   // edge gloss
     float3 specEnv = env * envBRDF * specOcc * _EnvReflStrength;
     specEnv += LumiLightVolumeSpecular(s.f0, 1.0 - s.perceptualRough, s.N, c.V) * specOcc * _LVSpecular;
-    [branch] if (_URPMixDiffuse + _URPMixSpecular > 0.001)
+    float urpDiff = _ShadowModel > 1.5 ? 1.0 : _URPMixDiffuse;   // URP shadow model: URP's diffuse in full
+    [branch] if (urpDiff + _URPMixSpecular > 0.001)
     {
         // the good parts of URP inside the MitToon model: lambert along the light + ambient along the normal (volume
         // that follows the shape), URP's energy conserving diffuse, its GGX highlight and its fresnel reflection.
@@ -1216,7 +1260,7 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
         float3 dirU = LumiLimitMax(mainColor + gi.autoKey) * shadow * saturate(dot(s.N, L));
         float3 ambU = LumiLimitMax(max(irrN, _LightMinLimit.xxx) * _EnvLightStrength) * LumiMultiBounceAO(s.occlusion, ub.diffuse);
         float3 diffU = ub.diffuse * (dirU * aoDir + ambU * aoAmb);
-        diffuse = lerp(diffuse, diffU * lerp(1.0, _EyeGuardBrightness, eyeG), _URPMixDiffuse);
+        diffuse = lerp(diffuse, diffU * lerp(1.0, _EyeGuardBrightness, eyeG), urpDiff);
         float fresU = 1.0 - c.NoV; fresU *= fresU; fresU *= fresU;
         float3 specU = LumiURPSpecularTerm(ub, s.N, c.V, L) * dirU;
         // the reflection probe as it is (URP), still under the light limit
@@ -1225,6 +1269,20 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
         specDirect = lerp(specDirect, specU, _URPMixSpecular);
         specEnv = lerp(specEnv, envU, _URPMixSpecular);
     }
+    if (_ShadowModel > 1.5) { lit = saturate(dot(s.N, L)) * shadow; c.rampLit = lit; }   // URP shadow model: lit side for rims / masks
+#if defined(_LUMI_SHADE_LIL) && !defined(_LUMI_COMPAT)
+    {
+        // lilToon shadow model: lilToon's light direction, light colour and up to 3 shadow colours for the diffuse; the
+        // specular, rims, matcaps and extras stay MitToon's (and follow lilToon's lit / shadow)
+        float3 Lc, lcC, indC;
+        LumiCompatLight(mainLight, d.posWS, Lc, lcC, indC);
+        float litC;
+        float3 dl = LumiCompatShading(s, d, Lc, mainLight.direction, lcC, indC, shadowPlain, true, litC);
+        dl = min(dl, s.albedo * _LightMaxLimit);
+        diffuse = dl * lerp(aoAmb, aoDir, litC) * lerp(1.0, _EyeGuardBrightness, eyeG);
+        lit = litC; c.rampLit = litC;
+    }
+#endif
 #if defined(_LUMI_IRIDESCENCE)
     // thin film interference approximation (cosine spectrum over film thickness * view angle)
     float3 irid = 0.5 + 0.5 * cos(6.2831853 * (c.hNoV * _IridScale + _IridOffset + float3(0.0, 0.333, 0.667)));
@@ -1447,6 +1505,11 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
 #endif
             col = float3(1.0 - c.depthValidity, saturate(rr), 0.35 * eye);
         }
+        // contact shadow per eye (VR: close one eye at a time). 11: this eye's own result (white = no shadow), red = this
+        // eye cannot read the depth here; 12: the other eye's result as computed here, blue = not computed (no VR stereo
+        // instancing, or the other eye does not see this point)
+        else if (dv == 11) col = c.depthValidity < 0.5 ? float3(1, 0.15, 0.15) : lumiDbgCS.xxx;
+        else if (dv == 12) col = lumiDbgCS.y < 0 ? float3(0.2, 0.35, 1) : lumiDbgCS.yyy;
         else col = LumiGIIrradiance(gi, s.N);
     }
     return float4(col, s.alpha);

@@ -61,7 +61,7 @@ CBUFFER_START(UnityPerMaterial)
     float4 _LightDirOverride;
     float  _TessEdgeLength, _TessMax, _TessPhong, _TessFadeStart, _TessFadeEnd;
     float  _LightColorMode, _LightMapMode, _UnlitIntensity, _LightViewYaw, _LightViewPitch;
-    float  _URPShading, _URPMixDiffuse, _URPMixSpecular;
+    float  _URPShading, _URPMixDiffuse, _URPMixSpecular, _ShadowModel, _RimModel;
     float  _Cull;
     float  _AutoShadowColor, _AutoShadowHue, _AutoShadowDarkness, _QLodDistance;
     float  _AddLightSoftness, _AddLightCastShadow;
@@ -104,7 +104,7 @@ CBUFFER_START(UnityPerMaterial)
     // Rim
     float4 _RimColor;
     float  _RimBorder, _RimBlur, _RimFresnelPower, _RimLightDir, _RimShadowMask, _RimMainStrength, _RimNormalStrength, _RimEnableLighting, _RimBackfaceMask;
-    float  _UseRim, _RimBlendMode, _RimLitSideOnly, _RimLitSideBlur;
+    float  _UseRim, _RimBlendMode, _RimLitSideOnly, _RimLitSideBlur, _RimDirNarrow, _Rim2DirNarrow, _Rim3DirNarrow;
     float4 _Rim2Color;
     float  _UseRim2, _Rim2Border, _Rim2Blur, _Rim2FresnelPower, _Rim2LightDir, _Rim2ShadowMask, _Rim2MainStrength, _Rim2NormalStrength, _Rim2EnableLighting, _Rim2BackfaceMask;
     float  _Rim2BlendMode, _Rim2LitSideOnly, _Rim2LitSideBlur;
@@ -155,7 +155,7 @@ CBUFFER_START(UnityPerMaterial)
     float  _Wetness;
     float4 _ClearCoatColor;
     float  _UseILM, _ShadowRampRow;
-    float  _FaceSDFBlur, _FaceSDFFlip;
+    float  _FaceSDFBlur, _FaceSDFFlip, _FaceSDFVertical;
     float4 _FaceForward, _FaceUp;
     float  _RimMode, _RimDepthWidth, _RimDepthThreshold;
     float  _OutlineNormalSource;
@@ -180,7 +180,7 @@ CBUFFER_START(UnityPerMaterial)
     float  _SphereNormalStrength, _SphereNormalVertical;
     // v1.2: offset rim
     float4 _OffsetRimColor, _OffsetRimVector;
-    float  _OffsetRimStrength, _OffsetRimDirMode, _OffsetRimWidth, _OffsetRimMaxPx, _OffsetRimThreshold, _OffsetRimSoftness;
+    float  _OffsetRimStrength, _OffsetRimDirMode, _OffsetRim2D, _OffsetRimWidth, _OffsetRimMaxPx, _OffsetRimThreshold, _OffsetRimSoftness;
     float  _OffsetRimEmission, _OffsetRimEmissionStrength, _OffsetRimHueSpeed, _OffsetRimEmissionAlbedo; float4 _OffsetRimBlink;
     float  _OffsetRimFacing, _OffsetRimLightInfluence, _OffsetRimEnvInfluence, _OffsetRimShadowMask, _OffsetRimAlbedo, _OffsetRimFadeEnd;
     // v1.2: procedural
@@ -232,7 +232,7 @@ CBUFFER_START(UnityPerMaterial)
     float4 _InkUnderDir;
     float  _FPSTarget, _FPSRate, _FPSAmp, _FPSFreq, _FPSNormal, _FPSSnap, _FPSWidthJitter;
     // Outline
-    float  _OutlineWidth, _OutlineVertexColorWidth, _OutlineWidthBaked, _OutlineFixWidth, _OutlineZBias, _OutlineEnableLighting, _OutlineMainBlend;
+    float  _OutlineWidth, _OutlineVertexColorWidth, _OutlineWidthBaked, _OutlineFixWidth, _OutlineZBias, _OutlinePlane, _OutlineEnableLighting, _OutlineMainBlend;
     float4 _OutlineColor;
     float  _AvatarScaleFollow;
     // standalone AudioLink (its own glow, outline too)

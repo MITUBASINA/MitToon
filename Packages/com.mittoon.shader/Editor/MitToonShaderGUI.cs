@@ -1042,7 +1042,17 @@ namespace MitToon.Editor
         {
             if (!Module("shadow", "影 (トゥーン)", "Toon Shadow", null, false, true)) return;
             ModeRow();
-            bool compat = Compat, ramp = !compat && F("_ShadowRampMode") > 0.5f;
+            if (When(MitModel))
+            {
+                Prop("_ShadowModel");
+                if (!Searching && Mathf.RoundToInt(F("_ShadowModel")) == 2)
+                    Info("陰影だけ URP (ランバート + 法線方向の環境光) になります。影の色と境界は使われず、ハイライト・リムライト・マットキャップなどは MitToon のままです。",
+                         "Only the diffuse shading is URP's (lambert + ambient along the normal). Shadow colours and borders are not used; highlights, rims and matcaps stay MitToon's.", MessageType.None);
+                else if (!Searching && Mathf.RoundToInt(F("_ShadowModel")) == 1)
+                    Info("陰影だけ lilToon の計算 (lilToon のライトの向きと色、3段の影色) になります。ハイライト・リムライト・マットキャップなどは MitToon のままで、lilToon の影に合わせて消えます。",
+                         "Only the diffuse shading uses lilToon's maths (its light direction and colour, 3 shadow colours). Highlights, rims and matcaps stay MitToon's and follow the lilToon shadow.", MessageType.None);
+            }
+            bool compat = Compat || ShadowLil, ramp = !compat && F("_ShadowRampMode") > 0.5f;
             Tex("_ShadowMaskTex", "_ShadowStrength");
             if (When(!compat)) Prop("_ShadowRampMode");
             if (When(ramp)) { Tex("_ShadowRampTex"); Prop("_ShadowRampRow"); }
@@ -1109,6 +1119,10 @@ namespace MitToon.Editor
         }
 
         bool Compat { get { var p = P("_CompatShading"); return p != null && p.floatValue > 0.5f; } }
+        // the MitToon model can take only its shadow (lilToon / URP) or only its rim lights (lilToon) from another model
+        bool MitModel => !Compat && F("_URPShading") < 0.5f;
+        bool ShadowLil => MitModel && Mathf.RoundToInt(F("_ShadowModel")) == 1;
+        bool RimLil => MitModel && Mathf.RoundToInt(F("_RimModel")) == 1;
 
         // the shading model is one switch for the whole material, shown at the top of every section it changes
         void ModeRow()
@@ -1117,8 +1131,8 @@ namespace MitToon.Editor
             if (!Show(p)) return;
             var pu = P("_URPShading");
             var label = new GUIContent(T("計算方式", "Shading Model"),
-                T("影、リム、マットキャップ、逆光、ライティングで共通の切り替えです。lilToon は lilToon から移行したマテリアルの見た目をおおまかに再現します。URP は Universal Render Pipeline の Lit シェーダーと同じ物理ベースのライティング (ランバート + GGX、ライトプローブと反射プローブ) です。lilToon / URP の間は MitToon 独自の陰影や質感の機能は使われません (リムライト、オフセットリムライト、トゥーン度はどの方式でも働きます)。",
-                  "One switch shared by shadow, rim, matcap, backlight and lighting. lilToon roughly reproduces the look of a material migrated from lilToon. URP is the physically based lighting of the Universal Render Pipeline's Lit shader (lambert + GGX, light probes and the reflection probe). MitToon's own shading and material features are skipped in lilToon / URP."));
+                T("影、リム、マットキャップ、逆光、ライティングで共通の切り替えです。lilToon は lilToon から移行したマテリアルの見た目をおおまかに再現します。URP は Universal Render Pipeline の Lit シェーダーと同じ物理ベースのライティング (ランバート + GGX、ライトプローブと反射プローブ) です。lilToon / URP の間は MitToon 独自の陰影や質感の機能は使われません (リムライト、オフセットリムライト、トゥーン度はどの方式でも働きます)。MitToon 方式のまま、影だけ・リムライトだけを lilToon / URP 式にすることもできます (「影の方式」「リムライトの方式」)。",
+                  "One switch shared by shadow, rim, matcap, backlight and lighting. lilToon roughly reproduces the look of a material migrated from lilToon. URP is the physically based lighting of the Universal Render Pipeline's Lit shader (lambert + GGX, light probes and the reflection probe). MitToon's own shading and material features are skipped in lilToon / URP. In MitToon, only the shadow or only the rim lights can use another model (Shadow Model / Rim Light Model)."));
             var opts = new[] { new GUIContent("MitToon"), new GUIContent("lilToon"), new GUIContent(T("URP (物理ベース)", "URP (physically based)")) };
             int cur = pu != null && pu.floatValue > 0.5f ? 2 : (p.floatValue > 0.5f ? 1 : 0);
             EditorGUI.showMixedValue = p.hasMixedValue || (pu != null && pu.hasMixedValue);
@@ -1518,16 +1532,30 @@ namespace MitToon.Editor
             EndModule();
         }
 
+        double faceRootCheckAt; string faceRootNotHead = "";
+
         void DrawFace()
         {
             if (!Module("facesdf", "顔 SDF 影 (ゲーム / VTuber 風)", "Face SDF Shadow (game style)", "_UseFaceSDF")) return;
             Tex("_FaceSDFTex");
             Tex("_FaceSDFMask");
-            Props("_FaceSDFBlur", "_FaceSDFFlip");
+            Props("_FaceSDFBlur", "_FaceSDFFlip", "_FaceSDFVertical");
             Vec("_FaceForward", new[] { "X", "Y", "Z" }, new[] { -1f, -1f, -1f }, new[] { 1f, 1f, 1f });
             Vec("_FaceUp", new[] { "X", "Y", "Z" }, new[] { -1f, -1f, -1f }, new[] { 1f, 1f, 1f });
             Info("顔メッシュの SkinnedMeshRenderer の Root Bone を Head にすると、オブジェクト軸が頭に追従します。DCC ツールからの書き出しなら正面が (0,-1,0)、上が (0,0,1) のことがあります。",
                  "Set the face SkinnedMeshRenderer Root Bone to Head so the object axes follow the head. Some exports may need forward (0,-1,0) and up (0,0,1).");
+            if (!collecting && !Searching)
+            {
+                // checked every 2 s (a scene search), not every repaint
+                if (EditorApplication.timeSinceStartup > faceRootCheckAt)
+                {
+                    faceRootCheckAt = EditorApplication.timeSinceStartup + 2.0;
+                    faceRootNotHead = string.Join(", ", MitToonOutlineBaker.FaceRenderersNotOnHead(me.targets.Cast<Material>().ToArray()).Select(x => x.smr.name));
+                }
+                if (faceRootNotHead.Length > 0)
+                    Info("次のメッシュは Root Bone が Head ではないため、頭を回しても顔の影が付いてきません: " + faceRootNotHead + "。下のボタンで直せます。",
+                         "The face shadow does not follow head turns on these meshes (Root Bone is not Head): " + faceRootNotHead + ". Use the button below.", MessageType.Warning);
+            }
             if (!collecting && !Searching && GUILayout.Button(T("このマテリアルのメッシュの Root Bone を Head に設定", "Set Root Bone of meshes using this material to Head")))
                 MitToonOutlineBaker.SetRootBoneToHead(me.targets.Cast<Material>().ToArray());
             EndModule();
@@ -1675,7 +1703,8 @@ namespace MitToon.Editor
             if (Module("rimgroup", "リムライト", "Rim Light", null))
             {
                 ModeRow();
-                bool compat = Compat;
+                if (When(MitModel)) Prop("_RimModel");
+                bool compat = Compat || RimLil;
                 if (Module("rim", "リムライト1", "Rim Light 1", "_UseRim", true))
                 {
                     Tex("_RimTex", "_RimColor");
@@ -1683,6 +1712,7 @@ namespace MitToon.Editor
                     if (When(!compat)) Prop("_RimLitSideOnly");
                     if (When(!compat && F("_RimLitSideOnly") > 0)) Prop("_RimLitSideBlur");
                     Props("_RimBorder", "_RimBlur", "_RimFresnelPower", "_RimLightDir");
+                    if (When(!compat)) Prop("_RimDirNarrow");
                     if (When(compat)) Prop("_RimDirRange");
                     Props("_RimShadowMask", "_RimMainStrength", "_RimNormalStrength", "_RimEnableLighting", "_RimBackfaceMask");
                     if (When(!compat)) Prop("_RimEnvLight");
@@ -1705,14 +1735,15 @@ namespace MitToon.Editor
                         Prop(r + "BlendMode");
                         if (When(!compat)) Prop(r + "LitSideOnly");
                         if (When(!compat && F(r + "LitSideOnly") > 0)) Prop(r + "LitSideBlur");
-                        Props(r + "Border", r + "Blur", r + "FresnelPower", r + "LightDir", r + "ShadowMask", r + "MainStrength",
-                              r + "NormalStrength", r + "EnableLighting", r + "BackfaceMask");
+                        Props(r + "Border", r + "Blur", r + "FresnelPower", r + "LightDir");
+                        if (When(!compat)) Prop(r + "DirNarrow");
+                        Props(r + "ShadowMask", r + "MainStrength", r + "NormalStrength", r + "EnableLighting", r + "BackfaceMask");
                         if (When(!compat)) Prop(r + "EnvLight");
                         RimEmission(r, compat);
                         EndModule();
                     }
                 }
-                if (When(compat) && Module("rimshade", "リムシェード (輪郭を暗く)", "Rim Shade (darker edges)", "_UseRimShade", true))
+                if (When(Compat) && Module("rimshade", "リムシェード (輪郭を暗く)", "Rim Shade (darker edges)", "_UseRimShade", true))
                 {
                     Tex("_RimShadeMask", "_RimShadeColor");
                     Props("_RimShadeBorder", "_RimShadeBlur", "_RimShadeFresnelPower", "_RimShadeNormalStrength");
@@ -1725,8 +1756,8 @@ namespace MitToon.Editor
         void DrawOffsetRim()
         {
             if (Module("offsetrim", "オフセットリムライト", "Offset Rim Light", "_UseOffsetRim"))
-            {                Props("_OffsetRimColor", "_OffsetRimStrength", "_OffsetRimDirMode");
-                if (When(F("_OffsetRimDirMode") > 1.5f && F("_OffsetRimDirMode") < 2.5f))
+            {                Props("_OffsetRimColor", "_OffsetRimStrength", "_OffsetRimDirMode", "_OffsetRim2D");
+                if (When(F("_OffsetRimDirMode") > 1.5f && F("_OffsetRimDirMode") < 2.5f && F("_OffsetRim2D") < 0.5f))
                     Vec("_OffsetRimVector", new[] { "X", "Y" }, new[] { -1f, -1f }, new[] { 1f, 1f });
                 Props("_OffsetRimWidth", "_OffsetRimMaxPx", "_OffsetRimThreshold", "_OffsetRimSoftness", "_OffsetRimFacing",
                       "_OffsetRimLightInfluence", "_OffsetRimEnvInfluence", "_OffsetRimShadowMask", "_OffsetRimAlbedo", "_OffsetRimFadeEnd", "_OffsetRimFallback");
@@ -2003,6 +2034,10 @@ namespace MitToon.Editor
             Tex("_OutlineTex", "_OutlineColor");
             Tex("_OutlineWidthMask", "_OutlineWidth");
             Props("_OutlineNormalSource", "_OutlineVertexColorWidth", "_OutlineFixWidth", "_OutlineZBias", "_OutlineMainBlend", "_OutlineEnableLighting");
+            Props("_OutlinePlane");
+            if (When(F("_OutlinePlane") > 0.5f))
+                Info("通常の輪郭線はそのままに、厚みの無い板メッシュ (紐・ベルト・リボンなど) の開いた縁だけを外側へ押し出して線を足します。下の「スムーズ法線をベイク」で縁の位置と向きを記録してください (UV7 を使います)。縁の線は少し手前に描くので、体に密着した紐でも埋もれません。",
+                     "Keeps the normal outline and adds a band pushed out across the open edges of thin plane meshes (straps, belts, ribbons). Press Bake Smooth Normals below to record the edges (uses UV7). The band is drawn slightly toward the camera so straps lying on the body keep their line.", MessageType.None);
             Props("_OutlineFixDistance", "_OutlineFOVCompensate");
             Sub("ハイライト", "Highlight");
             Props("_OutlineLitColor", "_OutlineLitApplyTex", "_OutlineLitScale", "_OutlineLitOffset", "_OutlineLitShadowReceive");
@@ -2057,8 +2092,8 @@ namespace MitToon.Editor
         {
             var p = P("_DebugView");
             if (p == null || !Show(p)) return;
-            var o = JP ? new[] { "オフ", "アルベド", "法線", "ライティング", "影", "AO", "深度の有効性", "曲率", "環境光 (SH / LV)", "ライトボリューム", "オフセットリムの深度判定 (赤=不一致 / 緑=リム / 青み=右目)" }
-                       : new[] { "Off", "Albedo", "Normal", "Lighting", "Shadow", "Ambient Occlusion", "Depth Validity", "Curvature", "Ambient (SH / LV)", "Light Volume", "Offset Rim Depth Check (red=mismatch / green=rim / blue=right eye)" };
+            var o = JP ? new[] { "オフ", "アルベド", "法線", "ライティング", "影", "AO", "深度の有効性", "曲率", "環境光 (SH / LV)", "ライトボリューム", "オフセットリムの深度判定 (赤=不一致 / 緑=リム / 青み=右目)", "コンタクトシャドウ: この目の計算 (白=影なし / 赤=深度が読めない)", "コンタクトシャドウ: 反対の目の計算 (白=影なし / 青=計算なし)" }
+                       : new[] { "Off", "Albedo", "Normal", "Lighting", "Shadow", "Ambient Occlusion", "Depth Validity", "Curvature", "Ambient (SH / LV)", "Light Volume", "Offset Rim Depth Check (red=mismatch / green=rim / blue=right eye)", "Contact Shadow: This Eye (white=none / red=no depth)", "Contact Shadow: Other Eye (white=none / blue=not computed)" };
             EditorGUI.BeginChangeCheck();
             int v = EditorGUILayout.Popup(Label(p), Mathf.RoundToInt(p.floatValue), o.Select(x => new GUIContent(x)).ToArray());
             if (EditorGUI.EndChangeCheck()) p.floatValue = v;
@@ -2298,6 +2333,9 @@ namespace MitToon.Editor
 
         public static void SyncKeywords(Material m)
         {
+            // plane meshes: the outline hull is drawn from both sides (no back face to draw)
+            if (m.HasProperty("_OutlineCull") && m.HasProperty("_OutlinePlane"))
+                m.SetFloat("_OutlineCull", m.GetFloat("_OutlinePlane") > 0.5f ? (float)CullMode.Off : (float)CullMode.Front);
             // clean blur: the GrabPass ("Always") only runs while Blur is on
             if (m.HasProperty("_NoiseBlur"))
                 m.SetShaderPassEnabled("Always", (m.GetFloat("_NoiseBlur") > 0.5f && !(m.HasProperty("_CompatShading") && m.GetFloat("_CompatShading") > 0.5f)));
@@ -2311,6 +2349,13 @@ namespace MitToon.Editor
             if (m.HasProperty("_UseRim2"))
             {
                 if (On("_UseRim") || On("_UseRim2") || On("_UseRim3")) m.EnableKeyword("_LUMI_RIM"); else m.DisableKeyword("_LUMI_RIM");
+            }
+            // per part models (only inside the MitToon model): lilToon shadow / lilToon rims
+            if (m.HasProperty("_ShadowModel"))
+            {
+                bool mit = !On("_CompatShading") && !On("_URPShading");
+                if (mit && Mathf.RoundToInt(m.GetFloat("_ShadowModel")) == 1) m.EnableKeyword("_LUMI_SHADE_LIL"); else m.DisableKeyword("_LUMI_SHADE_LIL");
+                if (mit && Mathf.RoundToInt(m.GetFloat("_RimModel")) == 1) m.EnableKeyword("_LUMI_RIM_LIL"); else m.DisableKeyword("_LUMI_RIM_LIL");
             }
             m.DisableKeyword("_LUMI_RIMSHADE");   // removed feature, cleared from old materials
             MigrateStencilSplit(m);
