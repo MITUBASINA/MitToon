@@ -150,11 +150,11 @@ Shader "MitToon/MitToon TwoPass"
         _ShadowAOShift ("AO で影の境界を動かす|AO Shifts Border", Range(0, 1)) = 0.5
         // ---------- lilToon mode ----------
         [Toggle(_LUMI_COMPAT)] _CompatShading ("lilToon モード|lilToon Mode", Float) = 0
-        [ToggleUI] _URPShading ("URP ライティング (物理ベース)|URP Lighting (physically based)", Float) = 0
-        [Enum(MitToon, 0, lilToon, 1, URP, 2)] _ShadowModel ("影の方式|Shadow Model", Float) = 0
+        [ToggleUI] _HDRPShading ("HDRP ライティング (物理ベース)|HDRP Lighting (physically based)", Float) = 0
+        [Enum(MitToon, 0, lilToon, 1, HDRP, 2)] _ShadowModel ("影の方式|Shadow Model", Float) = 0
         [Enum(MitToon, 0, lilToon, 1)] _RimModel ("リムライトの方式|Rim Light Model", Float) = 0
-        _URPMixDiffuse ("URP の陰影を混ぜる (自然な立体感)|Mix URP Shading (natural volume)", Range(0, 1)) = 0
-        _URPMixSpecular ("URP のハイライトと映り込みを混ぜる|Mix URP Highlights and Reflections", Range(0, 1)) = 0
+        _HDRPMixDiffuse ("HDRP の陰影を混ぜる (自然な立体感)|Mix HDRP Shading (natural volume)", Range(0, 1)) = 0
+        _HDRPMixSpecular ("HDRP のハイライトと映り込みを混ぜる|Mix HDRP Highlights and Reflections", Range(0, 1)) = 0
         _Shadow3rdColor ("3影の色|3rd Shadow Color", Color) = (0, 0, 0, 0)
         _Shadow3rdColorTex ("3影テクスチャ|3rd Shadow Texture", 2D) = "black" {}
         _Shadow3rdBorder ("3影の境界|3rd Border", Range(0, 1)) = 0.25
@@ -189,6 +189,31 @@ Shader "MitToon/MitToon TwoPass"
         _ReceiveShadowStrength ("落ち影を受ける|Receive Shadows", Range(0, 1)) = 1
         [ToggleUI] _ReceiveCastShadow ("落ち影を受け取る (オフでも陰影や他の影は残る)|Receive Cast Shadows (off keeps shading and other shadows)", Float) = 1
         _CastShadowSoftness ("落ち影の縁のやわらかさ|Cast Shadow Edge Softness", Range(0, 1)) = 0.3
+        [ToggleUI] _UsePCSS ("高品質な影 (PCSS)|Soft Shadows (PCSS)", Float) = 0
+        _PCSSLightSize ("光源の大きさ (cm)|Light Size (cm)", Range(0, 50)) = 8
+        _PCSSMinBlur ("最小のぼけ幅 (cm, 接地部分も少しぼかす)|Min Blur (cm, softens contact too)", Range(0, 5)) = 0.3
+        _PCSSMaxBlur ("最大のぼけ幅 (cm)|Max Blur (cm)", Range(0.1, 30)) = 8
+        _PCSSSamples ("サンプル数 (多いほどなめらか、重い)|Samples (more = smoother, heavier)", Range(8, 64)) = 24
+        _PCSSSearchScale ("遮蔽物を探す範囲|Blocker Search Range", Range(0.5, 4)) = 1
+        _PCSSJitter ("ノイズの量 (0=模様が出る、1=細かいノイズ)|Noise (0 = patterns, 1 = fine noise)", Range(0, 1)) = 1
+        _PCSSTexelFilter ("影マップのなめらか補間|Smooth Shadow Map Lookup", Range(0, 1)) = 1
+        _PCSSReceiverBias ("受け側のバイアス (cm, 自己影のノイズ対策)|Receiver Bias (cm, against self shadow noise)", Range(0, 3)) = 0.2
+        _PCSSBorder ("落ち影の境界 (右ほど影が広がる)|Cast Shadow Border (right = larger shadow)", Range(0, 1)) = 0.5
+        _PCSSToon ("境界をくっきり (アニメ)|Sharpen Edge (anime)", Range(0, 1)) = 0
+        _PCSSShadowStrength ("影の濃さ|Shadow Darkness", Range(0, 1)) = 0.6
+        _PCSSShadowKeep ("影の中に残す明るさ (0で真っ黒)|Brightness Kept in Shadow (0 = black)", Range(0, 1)) = 0.3
+        _PCSSShadowColor ("影に足す色 (環境光の明るさに合わせる)|Shadow Fill Colour (scaled by ambient)", Color) = (0, 0, 0, 1)
+        _PCSSShadowColorStrength ("影に足す色の強さ|Fill Colour Strength", Range(0, 8)) = 2
+        _PCSSAutoColor ("ベースカラーから影の色を付ける|Shadow Colour from Base Colour", Range(0, 2)) = 0.5
+        [HDR] _PCSSBorderColor ("影の境界の色 (A=強さ)|Shadow Border Colour (A=strength)", Color) = (1, 0.35, 0.25, 0)
+        _PCSSBorderWidth ("境界の色の幅|Border Colour Width", Range(0.05, 1)) = 0.4
+        _PCSSShading ("陰影の濃さ (光の裏側を暗くする)|Shading Darkness (faces turned away)", Range(0, 1)) = 1
+        _PCSSShadingBorder ("陰影の境界 (右ほど影が広がる)|Shading Border (right = larger shadow)", Range(0, 1)) = 0.5
+        _PCSSShadingBlur ("陰影の境界のぼかし|Shading Border Blur", Range(0, 1)) = 0.5
+        _PCSSNormalStrength ("ノーマルマップの影響|Normal Map Influence", Range(0, 1)) = 1
+        _PCSSReceiveMask ("受け取りマスク (R, 黒=影なし)|Receive Mask (R, black = none)", 2D) = "white" {}
+        _PCSSDistanceFade ("遠くで薄く (m, 0=オフ)|Fade with Distance (m, 0 = off)", Range(0, 30)) = 0
+        [ToggleUI] _PCSSWorldLight ("影の向きをワールドの光から推測|Shadow Direction from the World's Light", Float) = 0
 
         // ---------- Lighting ----------
         _LightMinLimit ("明るさ下限|Min Brightness", Range(0, 1)) = 0.05
@@ -271,6 +296,8 @@ Shader "MitToon/MitToon TwoPass"
         _ContactShadowMask ("受ける側のマスク (R, 黒 = 影なし)|Receive Mask (R, black = none)", 2D) = "white" {}
         _ContactShadowMaskStrength ("マスクの強さ|Mask Strength", Range(0, 1)) = 1
         _NoiseBlur ("ぼかし (ピクセル, GrabPass)|Blur (pixels, GrabPass)", Range(0, 16)) = 0
+        [Enum(16,16,8,8)] _NoiseBlurSamples ("ぼかしのサンプル数 (8 = 軽量)|Blur Samples (8 = light)", Float) = 16
+        _NoiseBlurDistance ("ぼかしを止める距離 (m, 0 = 常に使う)|Blur Off Distance (m, 0 = always)", Range(0, 30)) = 0
 
         // ---------- SSS / Backlight ----------
         [Toggle(_LUMI_SSS)] _UseSSS ("サブサーフェス (肌)|Subsurface (Skin)", Float) = 0
@@ -449,6 +476,7 @@ Shader "MitToon/MitToon TwoPass"
         // ---------- Emission ----------
         [Toggle(_LUMI_EMISSION)] _UseEmission ("発光|Emission", Float) = 0
         [HDR] _EmissionColor ("色|Color", Color) = (1,1,1,1)
+        _EmissionStrength ("強さ|Strength", Range(0, 10)) = 1
         _EmissionMap ("テクスチャ|Texture", 2D) = "white" {}
         _EmissionMask ("マスク|Mask", 2D) = "white" {}
         _EmissionScroll ("スクロール|Scroll", Vector) = (0,0,0,0)
@@ -460,6 +488,7 @@ Shader "MitToon/MitToon TwoPass"
         [Enum(Whole Surface,0,UV Horizontal,1,UV Vertical,2,Object Height,3,Rings from UV Centre,4)] _EmissionRainbowMode ("レインボーの流れ方|Rainbow Direction", Float) = 1
         [Toggle] _UseEmission2 ("発光2|Emission 2", Float) = 0
         [HDR] _Emission2Color ("色|Color", Color) = (1,1,1,1)
+        _Emission2Strength ("強さ|Strength", Range(0, 10)) = 1
         _Emission2Map ("テクスチャ|Texture", 2D) = "white" {}
         _Emission2Mask ("マスク|Mask", 2D) = "white" {}
         [Enum(UV0,0,UV1,1)] _Emission2UV ("UV", Float) = 0
@@ -476,6 +505,7 @@ Shader "MitToon/MitToon TwoPass"
         _Emission2ALDelay ("UV.x 遅延|Delay by UV.x", Range(0, 1)) = 0
         [Toggle] _UseEmission3 ("発光3|Emission 3", Float) = 0
         [HDR] _Emission3Color ("色|Color", Color) = (1,1,1,1)
+        _Emission3Strength ("強さ|Strength", Range(0, 10)) = 1
         _Emission3Map ("テクスチャ|Texture", 2D) = "white" {}
         _Emission3Mask ("マスク|Mask", 2D) = "white" {}
         [Enum(UV0,0,UV1,1)] _Emission3UV ("UV", Float) = 0
@@ -492,6 +522,7 @@ Shader "MitToon/MitToon TwoPass"
         _Emission3ALDelay ("UV.x 遅延|Delay by UV.x", Range(0, 1)) = 0
         [Toggle] _UseEmission4 ("発光4|Emission 4", Float) = 0
         [HDR] _Emission4Color ("色|Color", Color) = (1,1,1,1)
+        _Emission4Strength ("強さ|Strength", Range(0, 10)) = 1
         _Emission4Map ("テクスチャ|Texture", 2D) = "white" {}
         _Emission4Mask ("マスク|Mask", 2D) = "white" {}
         [Enum(UV0,0,UV1,1)] _Emission4UV ("UV", Float) = 0
@@ -530,6 +561,18 @@ Shader "MitToon/MitToon TwoPass"
         _ALRainbowSpeed ("レインボーの速さ (周/秒)|Rainbow Speed (cycles/s)", Range(-5, 5)) = 0.5
         _ALRainbowScale ("レインボーの繰り返し|Rainbow Repeats", Range(0, 10)) = 1
         [Enum(Whole Surface,0,UV Horizontal,1,UV Vertical,2,Object Height,3,Rings from UV Centre,4)] _ALRainbowMode ("レインボーの流れ方|Rainbow Direction", Float) = 1
+        // ---------- AudioLink reactions (each with its own band) ----------
+        _ALReactRim ("リム / マットキャップの脈動|Rim / MatCap Pulse", Range(0, 4)) = 0
+        [Enum(Bass,0,LowMid,1,HighMid,2,Treble,3)] _ALReactRimBand ("帯域 (リム / マットキャップ)|Band (rim / matcap)", Float) = 3
+        _ALReactHue ("色相シフト (周)|Hue Shift (turns)", Range(0, 1)) = 0
+        [Enum(Bass,0,LowMid,1,HighMid,2,Treble,3)] _ALReactHueBand ("帯域 (色相)|Band (hue)", Float) = 1
+        _ALReactHueMask ("色相シフトのマスク|Hue Shift Mask", 2D) = "white" {}
+        _ALReactBounce ("ふくらみ (cm)|Bounce (cm)", Range(0, 3)) = 0
+        [Enum(Bass,0,LowMid,1,HighMid,2,Treble,3)] _ALReactBounceBand ("帯域 (ふくらみ)|Band (bounce)", Float) = 0
+        _ALReactBounceMask ("ふくらみのマスク|Bounce Mask", 2D) = "white" {}
+        _ALReactOutline ("輪郭線の太さ (倍)|Outline Width (x)", Range(0, 3)) = 0
+        [HDR] _ALReactOutlineColor ("輪郭線の発光色|Outline Glow", Color) = (0, 0, 0, 1)
+        [Enum(Bass,0,LowMid,1,HighMid,2,Treble,3)] _ALReactOutlineBand ("帯域 (輪郭線)|Band (outline)", Float) = 0
 
         // ---------- Dissolve / Fade ----------
         [Toggle(_LUMI_DISSOLVE)] _UseDissolve ("ディゾルブ|Dissolve", Float) = 0
@@ -560,6 +603,8 @@ Shader "MitToon/MitToon TwoPass"
         _RefractRoughness ("屈折のぼかし|Refraction Blur", Range(0, 1)) = 0
         _RefractDispersion ("分散 (虹色のにじみ)|Dispersion", Range(0, 0.2)) = 0
         _RefractColor ("屈折の色 (A=メインカラーの乗算)|Refraction Tint (A = multiply main)", Color) = (1, 1, 1, 1)
+        _RefractThickness ("厚み (cm, Gem の画面屈折)|Thickness (cm, Gem screen refraction)", Range(0, 20)) = 3
+        _RefractFacet ("カット面 (宝石のファセット)|Cut Facets (gem)", Range(0, 1)) = 0
         // ---- Vertex wobble
         _WobbleStrength ("揺れの大きさ (cm)|Wobble Amount (cm)", Range(0, 10)) = 0
         _WobbleDir ("揺れる向き (ワールド)|Wobble Direction (world)", Vector) = (1, 0, 0.3, 0)
@@ -947,7 +992,7 @@ Shader "MitToon/MitToon TwoPass"
             #pragma shader_feature_local _LUMI_COMPAT
             #pragma shader_feature_local _LUMI_SHADE_LIL
             #pragma shader_feature_local _LUMI_RIM_LIL
-            #pragma shader_feature_local _LUMI_URPSHADING
+            #pragma shader_feature_local _LUMI_HDRPSHADING
             #pragma shader_feature_local _LUMI_BACKLIGHT
             #pragma shader_feature_local _LUMI_ANISO
             #pragma shader_feature_local _LUMI_SHEEN
@@ -1018,7 +1063,7 @@ Shader "MitToon/MitToon TwoPass"
             #pragma shader_feature_local _LUMI_COMPAT
             #pragma shader_feature_local _LUMI_SHADE_LIL
             #pragma shader_feature_local _LUMI_RIM_LIL
-            #pragma shader_feature_local _LUMI_URPSHADING
+            #pragma shader_feature_local _LUMI_HDRPSHADING
             #pragma shader_feature_local _LUMI_BACKLIGHT
             #pragma shader_feature_local _LUMI_ANISO
             #pragma shader_feature_local _LUMI_SHEEN
@@ -1066,7 +1111,7 @@ Shader "MitToon/MitToon TwoPass"
             #pragma shader_feature_local _LUMI_COMPAT
             #pragma shader_feature_local _LUMI_SHADE_LIL
             #pragma shader_feature_local _LUMI_RIM_LIL
-            #pragma shader_feature_local _LUMI_URPSHADING
+            #pragma shader_feature_local _LUMI_HDRPSHADING
             #pragma shader_feature_local _LUMI_BACKLIGHT
             #pragma shader_feature_local _LUMI_ANISO
             #pragma shader_feature_local _LUMI_SHEEN
@@ -1100,7 +1145,7 @@ Shader "MitToon/MitToon TwoPass"
 
         // clean blur: the FX pass writes the AO / shadow terms, the grab copies them, the main pass blurs them.
         // Switched off per material (SetShaderPassEnabled "Always") while Blur is 0: no copy then.
-        GrabPass { Tags { "LightMode" = "Always" } }
+        GrabPass { "_MitToonFXGrab" Tags { "LightMode" = "Always" } }
 
         Pass
         {
@@ -1134,7 +1179,7 @@ Shader "MitToon/MitToon TwoPass"
             #pragma shader_feature_local _LUMI_COMPAT
             #pragma shader_feature_local _LUMI_SHADE_LIL
             #pragma shader_feature_local _LUMI_RIM_LIL
-            #pragma shader_feature_local _LUMI_URPSHADING
+            #pragma shader_feature_local _LUMI_HDRPSHADING
             #pragma shader_feature_local _LUMI_BACKLIGHT
             #pragma shader_feature_local _LUMI_ANISO
             #pragma shader_feature_local _LUMI_SHEEN
@@ -1196,7 +1241,7 @@ Shader "MitToon/MitToon TwoPass"
             #pragma shader_feature_local _LUMI_COMPAT
             #pragma shader_feature_local _LUMI_SHADE_LIL
             #pragma shader_feature_local _LUMI_RIM_LIL
-            #pragma shader_feature_local _LUMI_URPSHADING
+            #pragma shader_feature_local _LUMI_HDRPSHADING
             #pragma shader_feature_local _LUMI_BACKLIGHT
             #pragma shader_feature_local _LUMI_ANISO
             #pragma shader_feature_local _LUMI_SHEEN
@@ -1211,6 +1256,43 @@ Shader "MitToon/MitToon TwoPass"
             ENDCG
         }
 
+        // MitToon's own shadow light (MitToon KageLight, told apart by its colour signature): its soft shadow multiplies
+        // what is drawn and never adds light
+        Pass
+        {
+            Name "MITTOON_KAGE"
+            Tags { "LightMode" = "ForwardAdd" }
+            Cull Back
+            ZWrite Off
+            ZTest LEqual
+            Blend DstColor Zero, Zero One
+            Offset [_OffsetFactor], [_OffsetUnits]
+
+            CGPROGRAM
+            #pragma target 4.5
+            #pragma vertex vert
+            #pragma fragment fragKage
+            #pragma multi_compile_fwdadd_fullshadows
+            #pragma skip_variants LIGHTMAP_ON DYNAMICLIGHTMAP_ON LIGHTMAP_SHADOW_MIXING SHADOWS_SHADOWMASK DIRLIGHTMAP_COMBINED LIGHTPROBE_SH POINT POINT_COOKIE DIRECTIONAL DIRECTIONAL_COOKIE SHADOWS_CUBE SHADOWS_SCREEN
+            #pragma multi_compile_instancing
+            #pragma shader_feature_local _ _ALPHATEST_ON _ALPHABLEND_ON _ALPHAPREMULTIPLY_ON
+            #pragma shader_feature_local _LUMI_LAYER
+            #pragma shader_feature_local _LUMI_NORMALMAP
+            #pragma shader_feature_local _LUMI_DETAIL
+            #pragma shader_feature_local _LUMI_PARALLAX
+            #pragma shader_feature_local _LUMI_COMPAT
+            #pragma shader_feature_local _LUMI_SHADE_LIL
+            #pragma shader_feature_local _LUMI_RIM_LIL
+            #pragma shader_feature_local _LUMI_HDRPSHADING
+            #pragma shader_feature_local _LUMI_DISSOLVE
+            #pragma shader_feature_local _LUMI_DISTFADE
+            #pragma shader_feature_local _LUMI_SPHERENORMAL
+            #pragma shader_feature_local _LUMI_GRADIENT
+            #pragma shader_feature_local _LUMI_FPSMODE
+            #define LUMI_KAGE_PASS 1
+            #include "Include/MitToonPassBIRP.hlsl"
+            ENDCG
+        }
 
         Pass
         {

@@ -15,6 +15,36 @@ namespace MitToon.Editor
         static readonly Cat Style = new Cat { jp = "スタイル (全マテリアル共通)", en = "Style (all materials)" };
         static readonly Cat Mat = new Cat { jp = "素材", en = "Material" };
         static readonly Cat Stencil = new Cat { jp = "ステンシル", en = "Stencil" };
+        static readonly Cat Fx = new Cat { jp = "宝石 / ファー / AudioLink", en = "Gem / Fur / AudioLink" };
+        static readonly Cat Light = new Cat { jp = "軽さ優先", en = "Performance First" };
+
+        // to the Gem / Fur shader (or back); the queue follows the new shader unless it was set by hand
+        static void Sw(Material m, string name)
+        {
+            var sh = Shader.Find(name);
+            if (sh == null || m.shader == sh) return;
+            int q = m.renderQueue == m.shader.renderQueue ? -1 : m.renderQueue;
+            m.shader = sh;
+            m.renderQueue = q;
+        }
+        static void Glass(Material m, float facet, float blur, float disp, float thick)
+        {
+            Sw(m, MitToonShaderGUI.GemShader);
+            F(m, "_RefractStrength", 1); F(m, "_RefractIOR", 1.55f); F(m, "_RefractRoughness", blur); F(m, "_RefractDispersion", disp);
+            F(m, "_RefractThickness", thick); F(m, "_RefractFacet", facet); F(m, "_Smoothness", blur > 0 ? 0.6f : 0.95f); F(m, "_Metallic", 0);
+            F(m, "_UseClearCoat", 1); F(m, "_ClearCoatSmoothness", 0.98f); F(m, "_NoiseBlur", 0);
+        }
+        static void Fur(Material m, float len, float layers, float density, float gravity, float wind, float random)
+        {
+            Sw(m, MitToonShaderGUI.FurShader);
+            F(m, "_FurLength", len); F(m, "_FurLayers", layers); F(m, "_FurDensity", density); F(m, "_FurGravity", gravity);
+            F(m, "_FurWind", wind); F(m, "_FurRandom", random); F(m, "_NoiseBlur", 0);
+        }
+        static void AL(Material m, float glow, float rim, float hue, float bounce, float outline)
+        {
+            F(m, "_UseALSolo", 1); F(m, "_ALStrength", glow); F(m, "_ALReactRim", rim); F(m, "_ALReactHue", hue);
+            F(m, "_ALReactBounce", bounce); F(m, "_ALReactOutline", outline);
+        }
 
         static void F(Material m, string n, float v) { if (m.HasProperty(n)) m.SetFloat(n, v); }
         static void C(Material m, string n, Color c) { if (m.HasProperty(n)) m.SetColor(n, c); }
@@ -113,7 +143,7 @@ namespace MitToon.Editor
             new Preset { id = "mmdpv", category = Style, jp = "MMD 動画風 (明るいセル + 白リム)", en = "MMD Video (bright cel + white rim)", apply = m =>
             {
                 ResetStyle(m);
-                F(m, "_CompatShading", 0); F(m, "_URPShading", 0); F(m, "_ShadowModel", 0); F(m, "_RimModel", 0);   // MitToon's own cel shading (also after a lilToon conversion)
+                F(m, "_CompatShading", 0); F(m, "_HDRPShading", 0); F(m, "_ShadowModel", 0); F(m, "_RimModel", 0);   // MitToon's own cel shading (also after a lilToon conversion)
                 F(m, "_AutoShadowColor", 0.45f); F(m, "_LightColorMode", 3);
                 F(m, "_ToonAmount", 1); F(m, "_ShadowBlur", 0.03f); F(m, "_Shadow2ndBorder", 0.2f); F(m, "_Shadow2ndBlur", 0.06f);
                 C(m, "_Shadow2ndColor", new Color(0.72f, 0.7f, 0.9f, 0.35f));
@@ -160,6 +190,23 @@ namespace MitToon.Editor
                 Grade(m, 0, 0, 1, 1, 0);
             }},
 
+            new Preset { id = "pastel", category = Style, jp = "パステル / ふんわり (やわらかい影)", en = "Pastel / Soft (gentle shading)", apply = m =>
+            {
+                ResetStyle(m);
+                F(m, "_AutoShadowColor", 0.7f); F(m, "_ToonAmount", 0.85f); F(m, "_ShadowBlur", 0.3f); F(m, "_LightMinLimit", 0.2f);
+                F(m, "_SpecularToony", 0.5f); F(m, "_SpecularStrength", 0.2f); F(m, "_EnvReflStrength", 0.2f); F(m, "_UseSoftShadow", 1);
+                F(m, "_UseRim", 1); F(m, "_RimFresnelPower", 2.5f); C(m, "_RimColor", new Color(1f, 0.95f, 0.98f, 0.5f));
+                Grade(m, 0, 0, 1, 1, 0);
+            }},
+            new Preset { id = "comic", category = Style, jp = "コミック (くっきり影 + 強いハイライト)", en = "Comic (hard shadow + strong highlight)", apply = m =>
+            {
+                ResetStyle(m);
+                F(m, "_AutoShadowColor", 0.3f); F(m, "_ToonAmount", 1); F(m, "_ShadowBlur", 0.005f); F(m, "_Shadow2ndBlur", 0.005f);
+                F(m, "_ShadowEnvStrength", 0.1f); F(m, "_AmbientFlatten", 0.7f);
+                F(m, "_SpecularToony", 1); F(m, "_SpecularStrength", 0.7f); F(m, "_EnvReflStrength", 0.1f);
+                F(m, "_UseRim", 0);
+                Grade(m, 0, 0, 1, 1, 0);
+            }},
             // ---------------------------------------------------------------- materials
             new Preset { id = "skin", category = Mat, jp = "肌 (SSS)", en = "Skin (SSS)", apply = m =>
             {
@@ -265,6 +312,45 @@ namespace MitToon.Editor
                 F(m, "_UseFPSMode", 1); F(m, "_FPSTarget", 0); F(m, "_FPSRate", 12); F(m, "_FPSAmp", 0.15f); F(m, "_FPSWidthJitter", 0.35f);
             }},
 
+            new Preset { id = "rubber", category = Mat, jp = "ゴム (マット)", en = "Rubber (matte)", apply = m =>
+            {
+                F(m, "_Metallic", 0); F(m, "_Smoothness", 0.35f); F(m, "_SpecularStrength", 0.3f); F(m, "_EnvReflStrength", 0.25f); F(m, "_UseClearCoat", 0);
+            }},
+            new Preset { id = "ceramic", category = Mat, jp = "陶器 / セラミック", en = "Ceramic", apply = m =>
+            {
+                F(m, "_Metallic", 0); F(m, "_Smoothness", 0.8f); F(m, "_UseClearCoat", 1); F(m, "_ClearCoatSmoothness", 0.96f); F(m, "_EnvReflStrength", 0.8f);
+            }},
+            new Preset { id = "glass", category = Mat, jp = "ガラス (後ろが透ける / Gem に切替)", en = "Glass (see-through, to Gem)", apply = m => Glass(m, 0, 0, 0.04f, 2) },
+            new Preset { id = "plush", category = Mat, jp = "ぬいぐるみ (短い毛 / Fur に切替)", en = "Plush (short fur, to Fur)", apply = m => Fur(m, 0.6f, 8, 400, 0.1f, 0.03f, 0.5f) },
+
+            // ---------------------------------------------------------------- gem / fur / AudioLink
+            new Preset { id = "gemcut", category = Fx, jp = "宝石 (カット面 + 虹色)", en = "Gem (cut facets + fire)", apply = m => Glass(m, 0.7f, 0, 0.15f, 4) },
+            new Preset { id = "frosted", category = Fx, jp = "すりガラス", en = "Frosted Glass", apply = m => Glass(m, 0, 0.5f, 0, 2) },
+            new Preset { id = "crystal", category = Fx, jp = "水晶 (厚く強い屈折)", en = "Crystal (thick, strong bend)", apply = m => { Glass(m, 0.3f, 0, 0.08f, 10); F(m, "_RefractIOR", 1.9f); } },
+            new Preset { id = "furshort", category = Fx, jp = "ファー (短毛)", en = "Fur (short)", apply = m => Fur(m, 0.8f, 8, 400, 0.1f, 0.05f, 0.5f) },
+            new Preset { id = "furlong", category = Fx, jp = "ファー (長毛 / ふさふさ)", en = "Fur (long, fluffy)", apply = m => Fur(m, 3, 14, 200, 0.6f, 0.2f, 0.8f) },
+            new Preset { id = "furback", category = Fx, jp = "通常の MitToon に戻す", en = "Back to MitToon", apply = m => Sw(m, MitToonShaderGUI.BaseShaderName) },
+            new Preset { id = "alsubtle", category = Fx, jp = "AudioLink: さりげなく (リムだけ脈打つ)", en = "AudioLink: subtle (rim pulse only)", apply = m => AL(m, 0, 0.8f, 0, 0, 0) },
+            new Preset { id = "alparty", category = Fx, jp = "AudioLink: ノリノリ (色・ふくらみ・輪郭線)", en = "AudioLink: party (hue, bounce, outline)", apply = m => AL(m, 1, 1.5f, 0.25f, 0.4f, 1) },
+            new Preset { id = "aloff", category = Fx, jp = "AudioLink: 反応を切る", en = "AudioLink: reactions off", apply = m => AL(m, m.HasProperty("_ALStrength") ? m.GetFloat("_ALStrength") : 1, 0, 0, 0, 0) },
+
+            // ---------------------------------------------------------------- performance first
+            new Preset { id = "litebalance", category = Light, jp = "バランス (見た目をほぼ保って軽く)", en = "Balanced (lighter, look kept)", apply = m =>
+            {
+                F(m, "_SSAOSamples", 4); F(m, "_SoftShadowSamples", 4); F(m, "_ContactShadowSteps", 4); F(m, "_PCSSSamples", 16);
+                F(m, "_NoiseBlurSamples", 8); F(m, "_NoiseBlurDistance", 5); F(m, "_SSAOMaxDistance", 8); F(m, "_ContactShadowMaxDistance", 8);
+                F(m, "_LVLite", 1); F(m, "_FurLodDistance", 6);
+            }},
+            new Preset { id = "litemax", category = Light, jp = "最軽量 (画面効果をすべてオフ)", en = "Lightest (all screen effects off)", apply = m =>
+            {
+                F(m, "_UseSSAO", 0); F(m, "_UseSoftShadow", 0); F(m, "_UseContactShadow", 0); F(m, "_UseDepthShadow", 0); F(m, "_UseOffsetRim", 0);
+                F(m, "_NoiseBlur", 0); F(m, "_PCSSSamples", 8); F(m, "_LVLite", 1); F(m, "_FurLayers", 6); F(m, "_FurLodDistance", 4);
+            }},
+            new Preset { id = "litefar", category = Light, jp = "遠くで軽く (近くは高画質)", en = "Light When Far (full quality up close)", apply = m =>
+            {
+                F(m, "_SSAOMaxDistance", 6); F(m, "_ContactShadowMaxDistance", 6); F(m, "_NoiseBlurDistance", 6); F(m, "_FurLodDistance", 6);
+            }},
+
             // ---------------------------------------------------------------- stencil
             new Preset { id = "stencileye", category = Stencil, jp = "前髪透け: 目・眉 側", en = "Hair see-through: eyes / brows", apply = m =>
             {
@@ -286,6 +372,7 @@ namespace MitToon.Editor
         {
             foreach (var p in All) if (p.id == id) p.apply(m);
             MitToonShaderGUI.SyncKeywords(m);
+            MitToonShadowLight.EnablePCSSWhereShadowLight(new[] { m });   // keep the avatar's shadow light working
         }
     }
 }

@@ -87,16 +87,16 @@ float2 LumiWorldToScreenUV(float3 posWS, out float eyeDepth)
 float LumiSSAOPass(float3 posWS, float3 N, float3 t, float3 b, float2 uv0, float3 nV, float eyeDepth,
                    float R, float noise, int n, float softD, float softH, float pixPerM)
 {
-    float rot = noise * 6.2831853;
     float fall = 1.0 / max(1.0 - _SSAOFalloff, 1e-3);
     float occ = 0, cnt = 0;
+    float2 sc0; sincos(noise * 6.2831853, sc0.y, sc0.x);   // the angle steps by the golden angle: no sin / cos per sample
     [loop] for (int i = 0; i < n; i++)
     {
         float fi = (i + 0.5) / n;
-        float phi = i * 2.3999632 + rot;
         float r = sqrt(fi);
         float h = sqrt(1.0 - fi);
-        float s, c; sincos(phi, s, c);
+        float c = sc0.x, s = sc0.y;
+        sc0 = float2(c * -0.73736888 - s * 0.67549029, c * 0.67549029 + s * -0.73736888);
         float len = frac(fi * 7.31 + noise);
         len = lerp(0.1, 1.0, len * len);
         float o;
@@ -198,12 +198,15 @@ float LumiContactShadow(float3 posWS, float3 N, float3 L, float eyeDepth, float2
     float3 start = posWS + N * (_ContactShadowBias * lumiAvatarScale);
     float minD = _ContactShadowMinDelta * lumiAvatarScale, soft = _ContactShadowSoftness * lumiAvatarScale;
     float occ = 0;
+    // screen position (homogeneous) along the ray: linear in t, no matrix per step
+    float4 c0 = LumiComputeScreenPos(LumiWorldToClip(start));
+    float4 cd = LumiComputeScreenPos(LumiWorldToClip(start + L * len)) - c0;
     [loop] for (int i = 0; i < steps; i++)
     {
         float t = (i + jitter) / steps;
-        float3 p = start + L * (t * len);
-        float rayDepth;
-        float2 uv = LumiWorldToScreenUV(p, rayDepth);
+        float4 cp = c0 + cd * t;
+        float rayDepth = cp.w;
+        float2 uv = cp.xy / cp.w;
         if (any(uv < 0) || any(uv > 1)) break;
         float delta = rayDepth - LumiSampleSceneEyeDepth(uv);
         if (delta > minD && delta < thick)
@@ -303,17 +306,17 @@ float LumiDepthTexShadow(float3 L, float2 screenUV, float eyeDepth, float validi
 // ---- Screen grab (clean blur) ----
 #if defined(LUMI_FX_READ)
     #if defined(UNITY_STEREO_INSTANCING_ENABLED) || defined(UNITY_STEREO_MULTIVIEW_ENABLED)
-        Texture2DArray _GrabTexture;
-        #define LUMI_GRAB_SAMPLE(uv) _GrabTexture.SampleLevel(sampler_GrabTexture, float3((uv), unity_StereoEyeIndex), 0).rgb
-        #define LUMI_GRAB_SAMPLE4(uv) _GrabTexture.SampleLevel(sampler_GrabTexture, float3((uv), unity_StereoEyeIndex), 0)
-        #define LUMI_GRAB_SAMPLE_LIN(uv) _GrabTexture.SampleLevel(sampler_linear_clamp, float3((uv), unity_StereoEyeIndex), 0)
+        Texture2DArray _MitToonFXGrab;
+        #define LUMI_GRAB_SAMPLE(uv) _MitToonFXGrab.SampleLevel(sampler_MitToonFXGrab, float3((uv), unity_StereoEyeIndex), 0).rgb
+        #define LUMI_GRAB_SAMPLE4(uv) _MitToonFXGrab.SampleLevel(sampler_MitToonFXGrab, float3((uv), unity_StereoEyeIndex), 0)
+        #define LUMI_GRAB_SAMPLE_LIN(uv) _MitToonFXGrab.SampleLevel(sampler_linear_clamp, float3((uv), unity_StereoEyeIndex), 0)
     #else
-        Texture2D _GrabTexture;
-        #define LUMI_GRAB_SAMPLE(uv) _GrabTexture.SampleLevel(sampler_GrabTexture, (uv), 0).rgb
-        #define LUMI_GRAB_SAMPLE4(uv) _GrabTexture.SampleLevel(sampler_GrabTexture, (uv), 0)
-        #define LUMI_GRAB_SAMPLE_LIN(uv) _GrabTexture.SampleLevel(sampler_linear_clamp, (uv), 0)   // always bilinear
+        Texture2D _MitToonFXGrab;
+        #define LUMI_GRAB_SAMPLE(uv) _MitToonFXGrab.SampleLevel(sampler_MitToonFXGrab, (uv), 0).rgb
+        #define LUMI_GRAB_SAMPLE4(uv) _MitToonFXGrab.SampleLevel(sampler_MitToonFXGrab, (uv), 0)
+        #define LUMI_GRAB_SAMPLE_LIN(uv) _MitToonFXGrab.SampleLevel(sampler_linear_clamp, (uv), 0)   // always bilinear
     #endif
-    SamplerState sampler_GrabTexture;
+    SamplerState sampler_MitToonFXGrab;
     // the grabbed image is stored top down: flip when the screen UV runs bottom up
     float2 LumiGrabUV(float2 uv)
     {
@@ -324,12 +327,67 @@ float LumiDepthTexShadow(float3 L, float2 screenUV, float eyeDepth, float validi
     }
 #endif
 
+// ---- Screen refraction (MitToon Gem: its own GrabPass of the scene behind) ------------------------------------
+#if defined(LUMI_REFRACT_GRAB)
+    #if defined(UNITY_STEREO_INSTANCING_ENABLED) || defined(UNITY_STEREO_MULTIVIEW_ENABLED)
+        Texture2DArray _MitToonRefrGrab;
+        #define LUMI_REFR_SAMPLE(uv) _MitToonRefrGrab.SampleLevel(sampler_linear_clamp, float3((uv), unity_StereoEyeIndex), 0).rgb
+    #else
+        Texture2D _MitToonRefrGrab;
+        #define LUMI_REFR_SAMPLE(uv) _MitToonRefrGrab.SampleLevel(sampler_linear_clamp, (uv), 0).rgb
+    #endif
+// the screen UV where the ray bent by the surface (IOR ior) comes out after "thickness" metres
+float2 LumiRefrUV(float3 N, float3 V, float ior, float2 screenUV, float eyeDepth, float thick)
+{
+    float3 vd = LumiWorldToViewDir(refract(-V, N, 1.0 / ior) + V);   // the bend only (0 = straight through)
+    float2 off = float2(vd.x * UNITY_MATRIX_P._m00, vd.y * UNITY_MATRIX_P._m11) * (0.5 * thick / max(eyeDepth, 0.05));
+#if defined(UNITY_SINGLE_PASS_STEREO)
+    off.x *= 0.5;   // one eye is half of the double wide target
+#endif
+    float2 uv = saturate(screenUV + off);
+#if UNITY_UV_STARTS_AT_TOP
+    if (_ProjectionParams.x > 0) uv.y = 1.0 - uv.y;
+#endif
+    return uv;
+}
+// the scene behind the surface, bent (per colour channel with dispersion), optionally blurred (frosted)
+float3 LumiGrabRefraction(float3 N, float3 V, float2 screenUV, float eyeDepth)
+{
+    // cut facets: the flat triangle normal (each face bends the view its own way, like a cut gem)
+    float3 fn = lumiGeoNSet ? (dot(lumiGeoN, V) < 0 ? -lumiGeoN : lumiGeoN) : N;
+    N = normalize(lerp(N, fn, _RefractFacet));
+    float thick = _RefractThickness * 0.01 * lumiAvatarScale;
+    float2 uvG = LumiRefrUV(N, V, _RefractIOR, screenUV, eyeDepth, thick);
+    float3 c;
+    [branch] if (_RefractDispersion > 0.001)
+    {
+        c.r = LUMI_REFR_SAMPLE(LumiRefrUV(N, V, max(_RefractIOR - _RefractDispersion, 1.0), screenUV, eyeDepth, thick)).r;
+        c.g = LUMI_REFR_SAMPLE(uvG).g;
+        c.b = LUMI_REFR_SAMPLE(LumiRefrUV(N, V, _RefractIOR + _RefractDispersion, screenUV, eyeDepth, thick)).b;
+    }
+    else c = LUMI_REFR_SAMPLE(uvG);
+    [branch] if (_RefractRoughness > 0.001)
+    {
+        // frosted: 8 taps on a ring around the bent point, radius up to 1/40 of the screen height
+        float2 r = _RefractRoughness * 0.025 * float2(_ScreenParams.y / _ScreenParams.x, 1);
+        float3 sum = c;
+        [unroll] for (int k = 0; k < 8; k++)
+        {
+            float a = k * 0.7853982 + 0.39;
+            sum += LUMI_REFR_SAMPLE(saturate(uvG + float2(cos(a), sin(a)) * r * (k % 2 ? 1.0 : 0.5)));
+        }
+        c = sum / 9.0;
+    }
+    return c;
+}
+#endif
+
 // ---- Clean blur (FX pass + GrabPass) ------------------------------------------------------------------------------
-// The FX pass draws the surface with the noisy terms instead of the colour (AO, contact x world shadow, cast
+// The FX pass draws the surface with the noisy terms instead of the colour (AO, contact shadow, cast
 // shadow; alpha = a mark), the grab copies them and the main pass reads them back blurred over a disk of _NoiseBlur
 // pixels with gaussian weights. Taps on other objects (no mark, or another depth) are left out, so nothing bleeds
 // across silhouettes. The main pass then skips computing those terms itself.
-static float4 lumiFX = float4(1, 1, 1, 0);   // x = AO, y = contact * world shadow, z = cast shadow
+static float4 lumiFX = float4(1, 1, 1, 0);   // x = AO, y = contact shadow, z = cast shadow
 static float3 lumiFXOut = 1;                  // this pixel's terms (FX pass)
 static bool lumiFXUse = false;               // the main pass uses lumiFX instead of computing the terms
 #define LUMI_FX_MARK 0.5019608               // 128 / 255: exact in 8 bit and half float targets
@@ -338,10 +396,29 @@ bool LumiFXActive()
 #if defined(_LUMI_COMPAT) || defined(_ALPHABLEND_ON) || defined(_ALPHAPREMULTIPLY_ON)
     return false;   // lilToon mode / see through: no blur pass
 #else
-    return _NoiseBlur > 0.5;
+    if (_NoiseBlur < 0.5) return false;
+    // far away (the whole object, so every pass and both eyes agree): the terms are computed unblurred in the main
+    // pass and the FX pass is not drawn
+    return _NoiseBlurDistance < 0.01 || distance(unity_ObjectToWorld._m03_m13_m23, LumiGetCameraPositionWS()) < _NoiseBlurDistance;
 #endif
 }
 #if defined(LUMI_FX_READ)
+// N taps on a golden angle disk (N a literal: the loop unrolls to constant offsets), turned by the quad rotation qr
+void LumiFXTaps(const int N, float2 screenUV, float2 qr, float R, float2 px, bool depthOK, float eyeDepth, float tol,
+                inout float3 sum, inout float wsum)
+{
+    [unroll] for (int k = 0; k < N; k++)
+    {
+        float f = (k + 0.5) / N;
+        float2 b = sqrt(f) * float2(cos(k * 2.3999632), sin(k * 2.3999632));   // constant (unrolled)
+        float2 o = float2(b.x * qr.x - b.y * qr.y, b.x * qr.y + b.y * qr.x) * R;
+        float2 uv = screenUV + o * px;
+        float4 g = LUMI_GRAB_SAMPLE4(LumiGrabUV(uv));
+        float w = exp(-2.0 * f) * step(abs(g.a - LUMI_FX_MARK), 0.02);
+        if (depthOK) w *= saturate(1.0 - abs(LumiSampleSceneEyeDepth(uv) - eyeDepth) / tol);
+        sum += g.rgb * w; wsum += w;
+    }
+}
 void LumiFXRead(float2 screenUV, float eyeDepth, float2 pixel)
 {
     float R = _NoiseBlur;
@@ -350,7 +427,7 @@ void LumiFXRead(float2 screenUV, float eyeDepth, float2 pixel)
     float tol = 0.02 + eyeDepth * 0.02;
     // the 4 pixels of a quad take the disk turned by a quarter each; their average (below) = 4 x the taps
     float2 p = fmod(floor(pixel), 2.0);
-    float rot = (p.x * 0.25 + p.y * 0.5) * 6.2831853;
+    float2 qr; sincos((p.x * 0.25 + p.y * 0.5) * 6.2831853, qr.y, qr.x);
     float4 g0 = LUMI_GRAB_SAMPLE4(LumiGrabUV(screenUV));
     float w0 = step(abs(g0.a - LUMI_FX_MARK), 0.02);
     // our own pixel must hold the FX pass's terms (it drew this very surface just before the grab). Without them the
@@ -358,23 +435,13 @@ void LumiFXRead(float2 screenUV, float eyeDepth, float2 pixel)
     // compute the terms here instead of reading "no shadow" from it
     lumiFXUse = w0 > 0.5;   // (no early return: the quad smoothing below needs every pixel of the quad)
     float3 sum = g0.rgb * w0; float wsum = w0;
-    const int N = 16;
-    [unroll] for (int k = 0; k < N; k++)
-    {
-        float f = (k + 0.5) / N;
-        float th = k * 2.3999632 + rot;
-        float2 o = sqrt(f) * float2(cos(th), sin(th)) * R;
-        float2 uv = screenUV + o * px;
-        float4 g = LUMI_GRAB_SAMPLE4(LumiGrabUV(uv));
-        float w = exp(-2.0 * f) * step(abs(g.a - LUMI_FX_MARK), 0.02);
-        if (depthOK) w *= saturate(1.0 - abs(LumiSampleSceneEyeDepth(uv) - eyeDepth) / tol);
-        sum += g.rgb * w; wsum += w;
-    }
+    // light: 8 taps (x 4 by the quad average = 32), default 16 (= 64)
+    [branch] if (_NoiseBlurSamples > 0.5 && _NoiseBlurSamples < 12) LumiFXTaps(8, screenUV, qr, R, px, depthOK, eyeDepth, tol, sum, wsum);
+    else LumiFXTaps(16, screenUV, qr, R, px, depthOK, eyeDepth, tol, sum, wsum);
     float3 v = wsum > 1e-3 ? sum / wsum : 1.0;
     lumiFX = float4(LumiQuadSmooth(float4(v, 0), eyeDepth, pixel).xyz, 1);
 }
 #endif
-
 
 // Depth aware poisson blur of the screen space directional shadow mask = soft shadows without the shadow map stair steps
 #if defined(LUMI_HAS_SCREEN_SHADOW)
@@ -405,11 +472,12 @@ float LumiSoftScreenShadow(float3 posWS, float3 N, float3 L, float2 screenUV, fl
 #endif
         int n = (int)clamp(_SoftShadowSamples, 4, 8);   // capped: 2 reads per sample per pixel
         bool depthOK = LumiDepthValidity(screenUV, eyeDepth) > 0.5;
+        float2 cs; sincos(rot, cs.y, cs.x);   // the angle steps by the golden angle: no sin / cos per sample
         [loop] for (int i = 0; i < n; i++)
         {
             float fi = (i + 0.5) / n;
-            float s, c; sincos(i * 2.3999632 + rot, s, c);
-            float2 uv = screenUV + float2(c, s) * (sqrt(fi) * rPix) * texel;
+            float2 uv = screenUV + cs * (sqrt(fi) * rPix) * texel;
+            cs = float2(cs.x * -0.73736888 - cs.y * 0.67549029, cs.x * 0.67549029 + cs.y * -0.73736888);
             float sh = LumiSampleScreenShadow(uv);
             float w = 1;
             if (depthOK)
@@ -428,7 +496,7 @@ float LumiSoftScreenShadow(float3 posWS, float3 N, float3 L, float2 screenUV, fl
 #endif
 
 // ---- VR: one screen space result for both eyes -------------------------------------------------------------------
-// Each eye reads its own depth texture, so contact shadows, AO, depth shadows, the world shadow and the depth rims
+// Each eye reads its own depth texture, so contact shadows, AO, depth shadows and the depth rims
 // land a little differently per eye (from 6 cm apart an occluder hides other points) and the two pictures do not fuse:
 // the shading flickers. With single pass instanced / multiview stereo both eyes' depth textures are bound (one array),
 // so each eye also runs the effect for the other eye's view of the same point and both use the average, weighted by

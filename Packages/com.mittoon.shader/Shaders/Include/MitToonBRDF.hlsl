@@ -16,10 +16,6 @@ float  LumiV_SmithJointApprox(float NoV, float NoL, float a)
     return 0.5 / max(v + l, 1e-5);
 }
 float3 LumiF_Schlick(float3 f0, float VoH) { return f0 + (1.0 - f0) * LumiPow5(1.0 - VoH); }
-float3 LumiF_SchlickRough(float3 f0, float NoV, float rough)
-{
-    return f0 + (max((1.0 - rough).xxx, f0) - f0) * LumiPow5(1.0 - NoV);
-}
 
 // Retro reflective diffuse (energy normalised so that it stays comparable with Lambert)
 float LumiDiffuseRetro(float NoV, float NoL, float LoH, float perceptualRough)

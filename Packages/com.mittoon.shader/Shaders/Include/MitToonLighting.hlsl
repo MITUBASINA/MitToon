@@ -86,10 +86,11 @@ float3 LumiShadeNotBrighter(float3 c, float3 base)
 // Soft cast shadows: the received shadow is not pushed through the (sharp) toon border, which turned the sub texel
 // movement of a realtime shadow map into a hard edge jumping every frame. It is layered on top of the toon result as
 // its own gradient instead. g = lit amount of the cast shadow, k = blend weight against the old crisp result.
+static float lumiPCSSOn = 0;   // set by fragAdd when the PCSS soft shadow is used (it shapes its own edge)
 float LumiCastG(float shadow)
 {
-    float sEff = lerp(1, shadow, _ReceiveShadowStrength);
-    float w = 0.02 + 0.48 * _CastShadowSoftness;
+    float sEff = lerp(1, shadow, max(_ReceiveShadowStrength, lumiPCSSOn));   // PCSS ignores the plain receive strength
+    float w = lerp(0.02 + 0.48 * _CastShadowSoftness, 0.5, lumiPCSSOn);
     return smoothstep(0.5 - w, 0.5 + w, sEff);
 }
 float LumiCastK() { return saturate(_CastShadowSoftness * 4.0); }
@@ -169,10 +170,6 @@ float LumiToonX0(LumiSurface s, float NoL)
 {
     float x = lerp(NoL * 0.5 + 0.5, 1.0, _CastShadowOnly) + s.shadowOffset;
     return x * lerp(1, s.occlusion, _ShadowAOShift);
-}
-float LumiToonX(LumiSurface s, float NoL, float shadow)
-{
-    return LumiToonX0(s, NoL) * lerp(1, shadow, _ReceiveShadowStrength);
 }
 
 // ---- Direct specular (GGX / hair / sheen / clear coat) ---------------------
@@ -554,30 +551,74 @@ float3 LumiCompatEffects(float3 col, LumiSurface s, LumiInputData d, float3 V, f
 #endif
 
 // ---- Shading of one extra light (ForwardAdd / vertex lights) -------------------
-// ---- URP lighting ----------------------------------------------------------------
-// The lighting of the Universal Render Pipeline's Lit shader: energy conserving lambert diffuse, URP's
-// minimalist GGX specular, light probes along the normal and the reflection probe with its fresnel term.
-// No toon, no light limits, no MitToon GI: what the scene's lights give is what the surface shows.
-struct LumiURPBRDF
+// ---- HDRP lighting ---------------------------------------------------------------
+// The lighting of the High Definition Render Pipeline's Lit shader (standard material): Disney (Burley) diffuse,
+// GGX with the height correlated Smith visibility and Schlick fresnel, multiple scattering energy compensation,
+// light probes along the normal and the reflection probe along the dominant direction with its split sum FGD and the
+// specular occlusion from AO. No toon, no light limits, no MitToon GI: what the scene's lights give is what it shows.
+// (Built-in light units: the diffuse carries no 1/pi, so the specular is pi x D x V x F, as in Unity's Standard.)
+struct LumiHDRPBRDF
 {
-    float3 diffuse, specular;
-    float  perceptualRough, rough2, rough2m1, norm, grazing;
+    float3 diffuse, f0;
+    float  perceptualRough, rough, a2;
 };
-LumiURPBRDF LumiURPInit(LumiSurface s)
+LumiHDRPBRDF LumiHDRPInit(LumiSurface s)
 {
-    LumiURPBRDF b;
-    float oneMinusRefl = 0.96 * (1.0 - s.metallic);          // dielectric reflectance 0.04
-    b.diffuse = s.albedo * oneMinusRefl;
-    b.specular = lerp(0.04.xxx, s.albedo, s.metallic);
+    LumiHDRPBRDF b;
+    b.diffuse = s.albedo * (1.0 - s.metallic);
+    b.f0 = lerp(0.04.xxx, s.albedo, s.metallic);
     b.perceptualRough = s.perceptualRough;
-    float r = max(s.perceptualRough * s.perceptualRough, 0.0078125);
-    b.rough2 = max(r * r, 6.103515625e-5);
-    b.rough2m1 = b.rough2 - 1.0;
-    b.norm = r * 4.0 + 2.0;
-    b.grazing = saturate((1.0 - s.perceptualRough) + (1.0 - oneMinusRefl));
+    b.rough = max(s.perceptualRough * s.perceptualRough, 0.0078125);
+    b.a2 = b.rough * b.rough;
     return b;
 }
-// toon amount in the URP model: N.L toward a cel step at the 1st border (0 = lambert, 1 = toon)
+// split sum FGD (analytic fit of HDRP's preintegrated table): x = scale of f0, y = bias; x + y = reflectivity
+float2 LumiHDRPFGD(float perceptualRough, float NoV)
+{
+    const float4 c0 = float4(-1, -0.0275, -0.572, 0.022), c1 = float4(1, 0.0425, 1.04, -0.04);
+    float4 r = perceptualRough * c0 + c1;
+    float a004 = min(r.x * r.x, exp2(-9.28 * NoV)) * r.x + r.y;
+    return float2(-1.04, 1.04) * a004 + r.zw;
+}
+// multiple scattering: rough metals keep the energy single scattering GGX loses
+float3 LumiHDRPEnergy(LumiHDRPBRDF b, float2 fgd) { return 1.0 + b.f0 * (1.0 / max(fgd.x + fgd.y, 1e-3) - 1.0); }
+// GGX x Smith height correlated x Schlick, times pi (built-in units), with the energy compensation
+float3 LumiHDRPSpecularTerm(LumiHDRPBRDF b, float3 N, float3 V, float3 L)
+{
+    float3 H = normalize(L + V + float3(0, 1e-5, 0));
+    float NoH = saturate(dot(N, H)), LoH = saturate(dot(L, H));
+    float NoL = saturate(dot(N, L)), NoV = max(saturate(dot(N, V)), 1e-4);
+    float dd = NoH * NoH * (b.a2 - 1.0) + 1.0;
+    float D = b.a2 / (dd * dd);   // x 1/pi x pi
+    float vis = 0.5 / max(NoL * sqrt(NoV * NoV * (1.0 - b.a2) + b.a2) + NoV * sqrt(NoL * NoL * (1.0 - b.a2) + b.a2), 1e-5);
+    float fc = pow(1.0 - LoH, 5.0);
+    float3 F = b.f0 + (1.0 - b.f0) * fc;
+    return min(F * (D * vis), 100.0) * LumiHDRPEnergy(b, LumiHDRPFGD(b.perceptualRough, NoV));
+}
+// Burley diffuse without 1/pi (HDRP's DisneyDiffuseNoPI, renormalised)
+float LumiHDRPDisney(LumiHDRPBRDF b, float NoV, float NoL, float LoH)
+{
+    float fd90 = 0.5 + 2.0 * LoH * LoH * b.perceptualRough;
+    float ls = 1.0 + (fd90 - 1.0) * pow(1.0 - NoL, 5.0);
+    float vs = 1.0 + (fd90 - 1.0) * pow(1.0 - NoV, 5.0);
+    return ls * vs * (1.0 / 1.03571);
+}
+// one light: (Disney diffuse + specular) x light colour x attenuation x N.L
+float3 LumiHDRPDirect(LumiHDRPBRDF b, float3 N, float3 V, float3 L, float3 radiance, float specMask)
+{
+    float3 H = normalize(L + V + float3(0, 1e-5, 0));
+    float fd = LumiHDRPDisney(b, saturate(dot(N, V)), saturate(dot(N, L)), saturate(dot(L, H)));
+    return (b.diffuse * fd + LumiHDRPSpecularTerm(b, N, V, L) * specMask) * radiance;
+}
+// the reflection probe's weight: split sum FGD x energy compensation
+float3 LumiHDRPEnvTerm(LumiHDRPBRDF b, float NoV)
+{
+    float2 fgd = LumiHDRPFGD(b.perceptualRough, NoV);
+    return (b.f0 * fgd.x + fgd.y) * LumiHDRPEnergy(b, fgd);
+}
+// HDRP's specular occlusion from the ambient occlusion (Lagarde)
+float LumiHDRPSpecOcc(float NoV, float ao, float rough) { return saturate(pow(NoV + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao); }
+// toon amount in the HDRP model: N.L toward a cel step at the 1st border (0 = lambert, 1 = toon)
 float LumiToonNoL(float NoL)
 {
     float x = NoL * 0.5 + 0.5;
@@ -590,37 +631,21 @@ float3 LumiToonSH(float3 N)
     float3 shN = LumiSampleSH(N);
     return _ToonAmount > 0.001 ? lerp(shN, 0.5 * (shN + LumiSampleSH(-N)), _ToonAmount * 0.6) : shN;
 }
-// one light: (diffuse + specular x BRDF) x light colour x attenuation x N.L
-float3 LumiURPDirect(LumiURPBRDF b, float3 N, float3 V, float3 L, float3 radiance, float specMask)
+float3 LumiHDRPShade(LumiSurface s, LumiInputData d, LumiLight ml, float3 aoIndirect, float3 aoDirect)
 {
-    float3 H = normalize(L + V + float3(0, 1e-5, 0));
-    float NoH = saturate(dot(N, H)), LoH = saturate(dot(L, H));
-    float dd = NoH * NoH * b.rough2m1 + 1.00001;
-    float spec = b.rough2 / ((dd * dd) * max(0.1, LoH * LoH) * b.norm);
-    return (b.diffuse + b.specular * (spec * specMask)) * radiance;
-}
-// URP's specular lobe alone (times the specular colour), for mixing into the MitToon model
-float3 LumiURPSpecularTerm(LumiURPBRDF b, float3 N, float3 V, float3 L)
-{
-    float3 H = normalize(L + V + float3(0, 1e-5, 0));
-    float NoH = saturate(dot(N, H)), LoH = saturate(dot(L, H));
-    float dd = NoH * NoH * b.rough2m1 + 1.00001;
-    return b.specular * (b.rough2 / ((dd * dd) * max(0.1, LoH * LoH) * b.norm));
-}
-float3 LumiURPShade(LumiSurface s, LumiInputData d, LumiLight ml, float3 aoIndirect, float3 aoDirect)
-{
-    LumiURPBRDF b = LumiURPInit(s);
+    LumiHDRPBRDF b = LumiHDRPInit(s);
     float3 N = s.N, V = d.viewDirWS;
-    float NoV = saturate(dot(N, V));
-    // global illumination: probes along the normal + the reflection probe (fresnel toward the grazing colour)
+    float NoV = max(saturate(dot(N, V)), 1e-4);
+    // global illumination: probes along the normal + the reflection probe along the dominant direction
     float3 indirectDiffuse = LumiToonSH(N) * s.occlusion * aoIndirect;
     float3 R = reflect(-V, N);
-    float3 refl = LumiSampleEnvironment(R, d.posWS, b.perceptualRough, 0, 1);
-    float fres = 1.0 - NoV; fres *= fres; fres *= fres;
-    float3 kRefl = (lerp(b.specular, b.grazing.xxx, fres) / (b.rough2 + 1.0)) * s.specMask * s.occlusion * aoIndirect;
+    float p2 = s.perceptualRough * s.perceptualRough, ia = 1.0 - p2;
+    float3 Rd = normalize(lerp(N, R, (sqrt(ia) + p2) * ia));
+    float3 refl = LumiSampleEnvironment(Rd, d.posWS, b.perceptualRough, 0, 1);
+    float3 kRefl = LumiHDRPEnvTerm(b, NoV) * (s.specMask * LumiHDRPSpecOcc(NoV, s.occlusion, b.rough)) * aoIndirect;
     float3 col = indirectDiffuse * b.diffuse + refl * kRefl;
     float NoL = LumiToonNoL(dot(N, ml.direction));
-    col += LumiURPDirect(b, N, V, ml.direction, ml.color * (ml.distanceAttenuation * ml.shadowAttenuation * NoL), s.specMask) * aoDirect;
+    col += LumiHDRPDirect(b, N, V, ml.direction, ml.color * (ml.distanceAttenuation * ml.shadowAttenuation * NoL), s.specMask) * aoDirect;
     return col + s.emission;
 }
 
@@ -657,12 +682,12 @@ float2x3 LumiEdgeTint(LumiSurface s, LumiInputData d, float lit)
 
 float3 LumiShadeAdditional(LumiSurface s, LumiInputData d, LumiCtx c, LumiLight light)
 {
-    [branch] if (LUMI_URP_MODEL)
+    [branch] if (LUMI_HDRP_MODEL)
     {
-        LumiURPBRDF b = LumiURPInit(s);
+        LumiHDRPBRDF b = LumiHDRPInit(s);
         float NoL = LumiToonNoL(dot(s.N, light.direction));
         light.shadowAttenuation = lerp(light.shadowAttenuation, 1.0, LumiEyeGuard(s.uvMain) * _EyeGuardShadow);
-        return LumiURPDirect(b, s.N, c.V, light.direction, light.color * (light.distanceAttenuation * light.shadowAttenuation * NoL), s.specMask);
+        return LumiHDRPDirect(b, s.N, c.V, light.direction, light.color * (light.distanceAttenuation * light.shadowAttenuation * NoL), s.specMask);
     }
 #if defined(_LUMI_COMPAT)
     {
@@ -690,13 +715,13 @@ float3 LumiShadeAdditional(LumiSurface s, LumiInputData d, LumiCtx c, LumiLight 
     NoL = lerp(NoL, 1.0, eyeG * _EyeGuardShade);
     light.shadowAttenuation = lerp(light.shadowAttenuation, 1.0, eyeG * _EyeGuardShadow);
     // point / spot shadow cube maps are coarse: their blocks would be cut out sharply by the toon border
-    light.shadowAttenuation = lerp(1.0, light.shadowAttenuation, _AddLightCastShadow);
+    light.shadowAttenuation = lerp(1.0, light.shadowAttenuation, max(_AddLightCastShadow, lumiPCSSOn));
 
     // toon: an additional light only adds light where it reaches. The far side gets nothing (no tinted shadow colour
     // multiplied by the light colour, which made hard coloured patches), and the border is soft.
     if (_LightMapMode > 2.5 && _LightMapMode < 3.5) NoL = 1;
     float x0 = LumiToonX0(s, NoL);
-    float x = x0 * lerp(1, light.shadowAttenuation, _ReceiveShadowStrength);
+    float x = x0 * lerp(1, light.shadowAttenuation, max(_ReceiveShadowStrength, lumiPCSSOn));
     float bw = max(max(_ShadowBlur, _AddLightSoftness * 0.5), fwidth(x) * _QToonAA);
     float bw0 = max(max(_ShadowBlur, _AddLightSoftness * 0.5), fwidth(x0) * _QToonAA);
     float tl = lerp(smoothstep(_ShadowBorder - bw, _ShadowBorder + bw, x),
@@ -721,13 +746,14 @@ float3 LumiShadeAdditional(LumiSurface s, LumiInputData d, LumiCtx c, LumiLight 
         diffA = LumiCompatShading(s, d, L, L, lc * light.shadowAttenuation, 0, light.shadowAttenuation, false, mixA);
     }
 #endif
-    float urpDiff = _ShadowModel > 1.5 ? 1.0 : _URPMixDiffuse;
-    [branch] if (urpDiff + _URPMixSpecular > 0.001)
+    float hdrpDiff = _ShadowModel > 1.5 ? 1.0 : _HDRPMixDiffuse;
+    [branch] if (hdrpDiff + _HDRPMixSpecular > 0.001)
     {
-        LumiURPBRDF ub = LumiURPInit(s);
+        LumiHDRPBRDF ub = LumiHDRPInit(s);
         float3 radU = lc * light.shadowAttenuation * saturate(dot(s.N, L));
-        diffA = lerp(diffA, ub.diffuse * radU, urpDiff);
-        spec = lerp(spec, LumiURPSpecularTerm(ub, s.N, c.V, L) * radU, _URPMixSpecular);
+        float3 Hu = normalize(L + c.V + float3(0, 1e-5, 0));
+        diffA = lerp(diffA, ub.diffuse * radU * LumiHDRPDisney(ub, c.NoV, saturate(dot(s.N, L)), saturate(dot(L, Hu))), hdrpDiff);
+        spec = lerp(spec, LumiHDRPSpecularTerm(ub, s.N, c.V, L) * radU, _HDRPMixSpecular);
     }
     float3 col = diffA * coatAtten + spec;
     col += LumiTransmission(s, c, L, lc, s.uvMain);
@@ -806,7 +832,7 @@ float3 LumiRimEnvLight(LumiGI gi, LumiCtx c, float3 mainColor, float3 N, float a
     return lerp(c.litLight, l, amount);
 }
 
-// rim lights 1 / 2 / 3 and the offset rim, shared by the MitToon model and the URP model
+// rim lights 1 / 2 / 3 and the offset rim, shared by the MitToon model and the HDRP model
 // (lit: 1 on the lit side, for the shadow masks; *Emis: the emissive part, added with the emission)
 float3 LumiRimLayers(float3 col, LumiSurface s, LumiInputData d, LumiCtx c, LumiGI gi, float3 mainColor, float lit, out float3 rimEmis)
 {
@@ -1014,55 +1040,50 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
 #if defined(_LUMI_CONTACTSHADOW)
     csMask = LUMI_SAMPLE(_ContactShadowMask, LUMI_TF(_ContactShadowMask, uv)).r;
 #endif
-    float contact = 1, worldSh = 1;
-    [branch] if (lumiFXUse) contact = lumiFX.y;   // contact x world shadow, blurred
-    else
-    {
-        contact = LumiContactShadowVR(d.posWS, s.Ng, c.toonDir, d.eyeDepth, d.pixelPos, c.depthValidity, csMask);
-        contact = LumiQuadSmooth(contact.xxxx, d.eyeDepth, d.pixelPos).x;
-    }
-    lumiFXOut.y = contact * worldSh;
+    float contact = 1;
+    [branch] if (lumiFXUse) contact = lumiFX.y;   // contact shadow, blurred
+    else contact = LumiQuadSmooth(LumiContactShadowVR(d.posWS, s.Ng, c.toonDir, d.eyeDepth, d.pixelPos, c.depthValidity, csMask).xxxx, d.eyeDepth, d.pixelPos).x;
+    lumiFXOut.y = contact;
 #if defined(LUMI_FX_WRITE)
     return 0;   // FX pass: the terms are all it needs
 #endif
     float castSh = mainLight.shadowAttenuation;
     if (_ShadowTerminatorFade > 0.001)
         castSh = lerp(1.0, castSh, smoothstep(0.0, _ShadowTerminatorFade, dot(s.Ng, mainLight.direction)));
-    float extraSh = contact * LumiDepthTexShadowVR(c.toonDir, d.screenUV, d.eyeDepth, c.depthValidity) * worldSh;
+    float extraSh = contact * LumiDepthTexShadowVR(c.toonDir, d.screenUV, d.eyeDepth, c.depthValidity);
     float shadow = castSh * extraSh;
     // eye shadow guard: eyelid / bang shadows, light angle shading and AO do not reach the inside of the eye
     float eyeG = LumiEyeGuard(uv);
     shadow = lerp(shadow, 1.0, eyeG * _EyeGuardShadow);
     // the cast shadow with contact / depth shadows and the eye guard, without MitToon's own terminator fade and
-    // micro shadows: what the lilToon and URP shading models receive
+    // micro shadows: what the lilToon and HDRP shading models receive
     float shadowPlain = lerp(mainLight.shadowAttenuation * extraSh, 1.0, eyeG * _EyeGuardShadow);
     c.ssao = lerp(c.ssao, 1.0, eyeG * _EyeGuardAO);
     c.aoColor = lerp(c.aoColor, 1.0, eyeG * _EyeGuardAO);
     s.occlusion = lerp(s.occlusion, 1.0, eyeG * _EyeGuardAO);
-    [branch] if (LUMI_URP_MODEL)
+    [branch] if (LUMI_HDRP_MODEL)
     {
-        // URP shading model with MitToon's shadow extras: contact / depth shadows (along the real light),
+        // HDRP shading model with MitToon's shadow extras: contact / depth shadows (along the real light),
         // the eye guard, the received shadow strength and SSAO
         LumiLight ml = mainLight;
         float cU = 1;
         [branch] if (lumiFXUse) cU = lumiFX.y;
         else cU = LumiQuadSmooth(LumiContactShadowVR(d.posWS, s.Ng, ml.direction, d.eyeDepth, d.pixelPos, c.depthValidity, csMask).xxxx, d.eyeDepth, d.pixelPos).x;
-        float exU = cU * LumiDepthTexShadowVR(ml.direction, d.screenUV, d.eyeDepth, c.depthValidity) * worldSh;
+        float exU = cU * LumiDepthTexShadowVR(ml.direction, d.screenUV, d.eyeDepth, c.depthValidity);
         ml.shadowAttenuation = lerp(1.0, lerp(ml.shadowAttenuation * exU, 1.0, eyeG * _EyeGuardShadow), _ReceiveShadowStrength);
         c.litLight = ml.color; c.shadeLight = c.litLight; c.rampLit = 1;
-        float3 urp = LumiURPShade(s, d, ml, lerp(1.0.xxx, c.aoColor, _SSAOAmbient), lerp(1.0.xxx, c.aoColor, _SSAODirect));
+        float3 hdrp = LumiHDRPShade(s, d, ml, lerp(1.0.xxx, c.aoColor, _SSAOAmbient), lerp(1.0.xxx, c.aoColor, _SSAODirect));
         {
             // rim lights and the offset rim on top (lit side: the light's step x its shadow)
             float bwU = max(_ShadowBlur, 0.02);
             float litU = smoothstep(_ShadowBorder - bwU, _ShadowBorder + bwU, dot(s.N, c.toonDir) * 0.5 + 0.5)
-                       * (LumiLuminance(mainLight.color) > 1e-3 ? ml.shadowAttenuation
-                          : lerp(1.0, lerp(worldSh, 1.0, eyeG * _EyeGuardShadow), _ReceiveShadowStrength));   // no real light: the world shadow
+                       * (LumiLuminance(mainLight.color) > 1e-3 ? ml.shadowAttenuation : 1.0);
             float3 rE, oE;
-            urp = LumiRimLayers(urp, s, d, c, gi, mainColor, litU, rE);
-            urp = LumiOffsetRimLayer(urp, s, d, c, gi, mainColor, mainLight.color, litU, oE);
-            urp += rE + oE;
+            hdrp = LumiRimLayers(hdrp, s, d, c, gi, mainColor, litU, rE);
+            hdrp = LumiOffsetRimLayer(hdrp, s, d, c, gi, mainColor, mainLight.color, litU, oE);
+            hdrp += rE + oE;
         }
-        return float4(urp, s.alpha);
+        return float4(hdrp, s.alpha);
     }
     {
         // micro shadows: AO and normal map detail also block direct light (cavities stop glowing in the sun)
@@ -1234,26 +1255,26 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
     envBRDF *= 1.0 + _RichGloss * 2.0 * fresG * (1.0 - s.perceptualRough * 0.7);   // edge gloss
     float3 specEnv = env * envBRDF * specOcc * _EnvReflStrength;
     specEnv += LumiLightVolumeSpecular(s.f0, 1.0 - s.perceptualRough, s.N, c.V) * specOcc * _LVSpecular;
-    float urpDiff = _ShadowModel > 1.5 ? 1.0 : _URPMixDiffuse;   // URP shadow model: URP's diffuse in full
-    [branch] if (urpDiff + _URPMixSpecular > 0.001)
+    float hdrpDiff = _ShadowModel > 1.5 ? 1.0 : _HDRPMixDiffuse;   // HDRP shadow model: HDRP's diffuse in full
+    [branch] if (hdrpDiff + _HDRPMixSpecular > 0.001)
     {
-        // the good parts of URP inside the MitToon model: lambert along the light + ambient along the normal (volume
-        // that follows the shape), URP's energy conserving diffuse, its GGX highlight and its fresnel reflection.
+        // the good parts of HDRP inside the MitToon model: lambert along the light + ambient along the normal (volume
+        // that follows the shape), HDRP's energy conserving diffuse, its GGX highlight and its fresnel reflection.
         // Light colours stay MitToon's (limited, auto key light, MitToon GI), so nothing blows out.
-        LumiURPBRDF ub = LumiURPInit(s);
+        LumiHDRPBRDF ub = LumiHDRPInit(s);
         float3 dirU = LumiLimitMax(mainColor + gi.autoKey) * shadow * saturate(dot(s.N, L));
         float3 ambU = LumiLimitMax(max(irrN, _LightMinLimit.xxx) * _EnvLightStrength) * LumiMultiBounceAO(s.occlusion, ub.diffuse);
-        float3 diffU = ub.diffuse * (dirU * aoDir + ambU * aoAmb);
-        diffuse = lerp(diffuse, diffU * lerp(1.0, _EyeGuardBrightness, eyeG), urpDiff);
-        float fresU = 1.0 - c.NoV; fresU *= fresU; fresU *= fresU;
-        float3 specU = LumiURPSpecularTerm(ub, s.N, c.V, L) * dirU;
-        // the reflection probe as it is (URP), still under the light limit
-        float3 envRaw = lerp(env, LumiLimitMax(LumiSampleEnvironment(R, d.posWS, s.perceptualRough, 0, 1)), _URPMixSpecular);
-        float3 envU = envRaw * (lerp(ub.specular, ub.grazing.xxx, fresU) / (ub.rough2 + 1.0)) * specOcc * _EnvReflStrength;
-        specDirect = lerp(specDirect, specU, _URPMixSpecular);
-        specEnv = lerp(specEnv, envU, _URPMixSpecular);
+        float3 Hu = normalize(L + c.V + float3(0, 1e-5, 0));
+        float3 diffU = ub.diffuse * (dirU * (aoDir * LumiHDRPDisney(ub, c.NoV, saturate(dot(s.N, L)), saturate(dot(L, Hu)))) + ambU * aoAmb);
+        diffuse = lerp(diffuse, diffU * lerp(1.0, _EyeGuardBrightness, eyeG), hdrpDiff);
+        float3 specU = LumiHDRPSpecularTerm(ub, s.N, c.V, L) * dirU;
+        // the reflection probe as it is (HDRP), still under the light limit
+        float3 envRaw = lerp(env, LumiLimitMax(LumiSampleEnvironment(R, d.posWS, s.perceptualRough, 0, 1)), _HDRPMixSpecular);
+        float3 envU = envRaw * LumiHDRPEnvTerm(ub, c.NoV) * specOcc * _EnvReflStrength;
+        specDirect = lerp(specDirect, specU, _HDRPMixSpecular);
+        specEnv = lerp(specEnv, envU, _HDRPMixSpecular);
     }
-    if (_ShadowModel > 1.5) { lit = saturate(dot(s.N, L)) * shadow; c.rampLit = lit; }   // URP shadow model: lit side for rims / masks
+    if (_ShadowModel > 1.5) { lit = saturate(dot(s.N, L)) * shadow; c.rampLit = lit; }   // HDRP shadow model: lit side for rims / masks
 #if defined(_LUMI_SHADE_LIL) && !defined(_LUMI_COMPAT)
     {
         // lilToon shadow model: lilToon's light direction, light colour and up to 3 shadow colours for the diffuse; the
@@ -1367,6 +1388,7 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
     }
 #endif
 
+    float3 colPreRim = col;   // (AudioLink pulse of matcap + rims below)
     // ---- MatCap
 #if defined(_LUMI_MATCAP) && !defined(_LUMI_COMPAT)
     {
@@ -1391,6 +1413,12 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
     // ---- Rim lights 1 / 2 / 3 (one keyword, each with its own switch)
     float3 rimEmis;
     col = LumiRimLayers(col, s, d, c, gi, mainColor, lit, rimEmis);
+    [branch] if (_ALReactRim > 0.0001)   // AudioLink: what the matcaps and rims add pulses with the music
+    {
+        float p = 1.0 + _ALReactRim * LumiALLevel(_ALReactRimBand);
+        col = colPreRim + (col - colPreRim) * p;
+        rimEmis *= p;
+    }
 
 #if defined(_LUMI_GLITTER)
     col += LumiGlitter(s, d, c, normalize(c.toonDir + c.V));
@@ -1445,12 +1473,17 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
     // ---- Fake refraction (gems / glass / eyes): the environment seen through the surface, no grab pass needed
     if (_RefractStrength > 0.001)
     {
+#if defined(LUMI_REFRACT_GRAB)
+        // MitToon Gem: the real scene behind, bent through the surface
+        float3 env = LumiGrabRefraction(s.N, c.V, d.screenUV, d.eyeDepth);
+#else
         float3 env = LumiGIReflection(gi, refract(-c.V, s.N, 1.0 / _RefractIOR), d.posWS, _RefractRoughness);
         if (_RefractDispersion > 0.001)
         {
             env.r = LumiGIReflection(gi, refract(-c.V, s.N, 1.0 / max(_RefractIOR - _RefractDispersion, 1.0)), d.posWS, _RefractRoughness).r;
             env.b = LumiGIReflection(gi, refract(-c.V, s.N, 1.0 / (_RefractIOR + _RefractDispersion)), d.posWS, _RefractRoughness).b;
         }
+#endif
         float3 body = env * _RefractColor.rgb * lerp(1.0.xxx, s.albedo, _RefractColor.a);
         float fr = LumiPow5(1.0 - saturate(c.NoV));
         col = lerp(col, body,_RefractStrength * (1.0 - fr));

@@ -203,12 +203,6 @@ float3 LumiUnpackNormal(float4 packed, float scale)
     n.z = sqrt(saturate(1.0 - dot(n.xy, n.xy)));
     return n;
 }
-float3 LumiUnpackNormalRGB(float4 packed, float scale)
-{
-    float3 n = packed.xyz * 2.0 - 1.0;
-    n.xy *= scale;
-    return normalize(n);
-}
 float3 LumiBlendNormalRNM(float3 n1, float3 n2)
 {
     // Reoriented normal mapping

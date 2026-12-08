@@ -1,13 +1,13 @@
 MitToon - Third Party Notices
 =============================
 
-MitToon は以下の MIT ライセンスのシェーダーを参考にしています。
+MitToon は以下の MIT ライセンス / zlib ライセンスのシェーダーを参考にしています。
 コードを直接コピーしたのではなく、手法や機能の考え方を参考に MitToon 向けに書き直したものです。
-MIT ライセンスの条件に従い、それぞれの著作権表示と許諾表示を以下に記載します。
+それぞれのライセンスの条件に従い、著作権表示と許諾表示を以下に記載します。
 
-MitToon references the following MIT licensed shaders. Their techniques and feature ideas were
+MitToon references the following MIT / zlib licensed shaders. Their techniques and feature ideas were
 re-implemented for MitToon (not copied verbatim). The copyright and permission notices are reproduced below
-as required by the MIT License.
+as required by their licenses.
 
 参考にした主な部分 / Main references
 - lilToon
@@ -98,4 +98,31 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+SOFTWARE.
+
+NonToon
+参考にしたシェーダーです。コードは直接コピーせず、MitToon 向けに書き直しています。
+Referenced shader. Re-implemented for MitToon (not copied verbatim).
+
+Source: https://github.com/lilxyzw/NonToon
+-------------------------------------------------------------------------------
+zlib License
+
+Copyright (c) 2026-present lilxyzw
+
+This software is provided 'as-is', without any express or implied warranty.
+In no event will the authors be held liable for any damages arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+   1. The origin of this software must not be misrepresented; you must not
+      claim that you wrote the original software. If you use this software
+      in a product, an acknowledgment in the product documentation would be
+      appreciated but is not required.
+
+   2. Altered source versions must be plainly marked as such, and must not be
+      misrepresented as being the original software.
+
+   3. This notice may not be removed or altered from any source distribution.

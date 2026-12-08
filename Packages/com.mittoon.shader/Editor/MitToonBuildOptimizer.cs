@@ -3,6 +3,9 @@
 //    uploaded, and saved properties of other shaders (left over from conversions) are dropped. Which textures a variant
 //    samples is read from the compiled shader, so it always matches the shader code.
 //  * the MitToon depth light is removed when nothing on the avatar reads the camera depth texture.
+//  * passes that draw nothing are left out: an outline shader with both outline widths 0 becomes the one without the
+//    outline pass, a 2 pass shader on a 1 pass render mode the 1 pass one, a Fur material with length 0 plain MitToon.
+//  * materials that end up identical (shader, keywords, queue, every value and texture) become one material.
 // The source assets are never changed: optimized copies are saved in a temporary folder that is deleted after the build.
 using System;
 using System.Collections.Generic;
@@ -22,24 +25,35 @@ namespace MitToon.Editor
         const string PrefDepth = "MitToon.Build.DepthLightAuto";
         const string MenuStrip = "Tools/MitToon/アップロード時の最適化/使っていないテクスチャを外す (Strip Unused Textures)";
         const string MenuDepth = "Tools/MitToon/アップロード時の最適化/不要な深度ライトを外す (Remove Unneeded Depth Light)";
+        const string PrefPasses = "MitToon.Build.SkipIdlePasses";
+        const string PrefMerge = "MitToon.Build.MergeSame";
+        const string MenuPasses = "Tools/MitToon/アップロード時の最適化/何も描かないパスを省く (Skip Idle Passes)";
+        const string MenuMerge = "Tools/MitToon/アップロード時の最適化/同じマテリアルをまとめる (Merge Identical Materials)";
         public const string TempDir = "Assets/ZZZ_MitToonBuildTemp";
         const string CachePath = "Library/MitToonTextureUse.txt";
         const string DepthTex = "_CameraDepthTexture";
 
         public static bool StripUnused { get => EditorPrefs.GetBool(PrefStrip, true); set => EditorPrefs.SetBool(PrefStrip, value); }
         public static bool DepthLightAuto { get => EditorPrefs.GetBool(PrefDepth, true); set => EditorPrefs.SetBool(PrefDepth, value); }
+        public static bool SkipIdlePasses { get => EditorPrefs.GetBool(PrefPasses, true); set => EditorPrefs.SetBool(PrefPasses, value); }
+        public static bool MergeSame { get => EditorPrefs.GetBool(PrefMerge, true); set => EditorPrefs.SetBool(PrefMerge, value); }
 
         [MenuItem(MenuStrip, false, 200)] static void ToggleStrip() => StripUnused = !StripUnused;
         [MenuItem(MenuStrip, true)] static bool ToggleStripCheck() { Menu.SetChecked(MenuStrip, StripUnused); return true; }
         [MenuItem(MenuDepth, false, 201)] static void ToggleDepth() => DepthLightAuto = !DepthLightAuto;
         [MenuItem(MenuDepth, true)] static bool ToggleDepthCheck() { Menu.SetChecked(MenuDepth, DepthLightAuto); return true; }
+        [MenuItem(MenuPasses, false, 202)] static void TogglePasses() => SkipIdlePasses = !SkipIdlePasses;
+        [MenuItem(MenuPasses, true)] static bool TogglePassesCheck() { Menu.SetChecked(MenuPasses, SkipIdlePasses); return true; }
+        [MenuItem(MenuMerge, false, 203)] static void ToggleMerge() => MergeSame = !MergeSame;
+        [MenuItem(MenuMerge, true)] static bool ToggleMergeCheck() { Menu.SetChecked(MenuMerge, MergeSame); return true; }
 
         public class Report
         {
-            public int materials, textures, stale, staleTextures;
+            public int materials, textures, stale, staleTextures, simplified, merged;
             public bool depthLightRemoved;
             public override string ToString() =>
-                $"materials {materials}, textures unlinked {textures} (+{staleTextures} from other shaders' leftovers), stale properties {stale}, depth light removed {depthLightRemoved}";
+                $"materials {materials}, textures unlinked {textures} (+{staleTextures} from other shaders' leftovers), stale properties {stale}, " +
+                $"idle passes skipped on {simplified}, merged {merged}, depth light removed {depthLightRemoved}";
         }
 
         // save: stores a new material as an asset (the build needs persistent assets); null = keep it in memory (tests)
@@ -65,9 +79,13 @@ namespace MitToon.Editor
                 }
             }
 
-            if (StripUnused)
+            // a pass can only be left out when the value that switches it on is never animated
+            var animProps = AnimatedProperties(deps.OfType<AnimationClip>());
+            bool simplify = SkipIdlePasses && !animProps.Contains("_OutlineWidth") && !animProps.Contains("_Outline2Width") && !animProps.Contains("_FurLength");
+            if (StripUnused || simplify || MergeSame)
             {
                 var done = new Dictionary<Material, Material>();
+                var byKey = new Dictionary<string, Material>();
                 foreach (var r in root.GetComponentsInChildren<Renderer>(true))
                 {
                     var mats = r.sharedMaterials;
@@ -77,12 +95,8 @@ namespace MitToon.Editor
                         var src = mats[i];
                         if (!IsMitToon(src) || animated.Contains(src)) continue;   // a swapped-in original would upload both
                         if (!done.TryGetValue(src, out var dst))
-                        {
-                            dst = Optimize(src, rep);
-                            if (dst != null) { save?.Invoke(dst); rep.materials++; }
-                            done[src] = dst;
-                        }
-                        if (dst == null) continue;
+                            done[src] = dst = Build(src, simplify, rep, save, byKey);
+                        if (dst == src) continue;
                         mats[i] = dst;
                         changed = true;
                     }
@@ -91,6 +105,108 @@ namespace MitToon.Editor
             }
             SaveCache();
             return rep;
+        }
+
+        // the material src is replaced with: a simpler shader, unsampled textures off, then the first identical one
+        static Material Build(Material src, bool simplify, Report rep, Action<Material> save, Dictionary<string, Material> byKey)
+        {
+            var cur = src;
+            bool fresh = false;
+            if (simplify)
+            {
+                var s = Simplified(src);
+                if (s != null) { cur = s; fresh = true; rep.simplified++; }
+            }
+            if (StripUnused)
+            {
+                var o = Optimize(cur, rep);
+                if (o != null) { if (fresh) Object.DestroyImmediate(cur); cur = o; fresh = true; }
+            }
+            if (MergeSame)
+            {
+                string key = Key(cur);
+                if (byKey.TryGetValue(key, out var same)) { if (fresh) Object.DestroyImmediate(cur); rep.merged++; return same; }
+                byKey[key] = cur;
+            }
+            if (fresh) { save?.Invoke(cur); rep.materials++; }
+            return cur;
+        }
+
+        // copy of src on the shader without the passes that draw nothing for it; null when it already is the simplest
+        public static Material Simplified(Material src)
+        {
+            var sh = src.shader;
+            string name = sh.name, target;
+            bool fur = name == MitToonShaderGUI.FurShader;
+            if (fur)
+            {
+                if (src.GetFloat("_FurLength") > 0) return null;
+                target = MitToonShaderGUI.BaseShaderName;   // Fur is MitToon (1 pass, no tessellation) + the fur shells
+            }
+            else if (Array.IndexOf(MitToonShaderGUI.AllShaderNames, name) >= 0)
+            {
+                bool outline = MitToonShaderGUI.IsOutlineShader(sh) && (src.GetFloat("_OutlineWidth") > 0 || src.GetFloat("_Outline2Width") > 0);
+                bool two = src.HasProperty("_RenderMode") && MitToonShaderGUI.IsTwoPassMode(Mathf.RoundToInt(src.GetFloat("_RenderMode")));
+                target = MitToonShaderGUI.ShaderNameFor(outline, two, MitToonShaderGUI.IsTessShader(sh));
+            }
+            else return null;
+            if (target == name) return null;
+            var ts = Shader.Find(target);
+            if (ts == null) return null;
+            var m = new Material(src) { name = src.name };
+            int q = src.renderQueue;
+            m.shader = ts;
+            m.renderQueue = q;
+            if (fur && m.HasProperty("_NoiseBlur")) m.SetFloat("_NoiseBlur", 0);   // Fur has no clean blur: keep it off on MitToon too
+            MitToonShaderGUI.SyncKeywords(m);
+            return m;
+        }
+
+        // everything that makes two materials draw differently
+        public static string Key(Material m)
+        {
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            var sh = m.shader;
+            var sb = new System.Text.StringBuilder();
+            sb.Append(sh.name).Append('|').Append(m.renderQueue).Append('|').Append(m.enableInstancing).Append(m.doubleSidedGI).Append((int)m.globalIlluminationFlags).Append('|');
+            foreach (var k in m.shaderKeywords.OrderBy(x => x, StringComparer.Ordinal)) sb.Append(k).Append(',');
+            foreach (var p in new[] { "Always", "ForwardBase", "ForwardAdd", "ShadowCaster" }) sb.Append(m.GetShaderPassEnabled(p) ? '1' : '0');
+            for (int i = 0; i < sh.GetPropertyCount(); i++)
+            {
+                string p = sh.GetPropertyName(i);
+                sb.Append('|').Append(p).Append('=');
+                switch (sh.GetPropertyType(i))
+                {
+                    case ShaderPropertyType.Color:
+                    case ShaderPropertyType.Vector:
+                        var v = m.GetVector(p); sb.Append(v.x.ToString("R", ci)).Append(',').Append(v.y.ToString("R", ci)).Append(',').Append(v.z.ToString("R", ci)).Append(',').Append(v.w.ToString("R", ci)); break;
+                    case ShaderPropertyType.Float:
+                    case ShaderPropertyType.Range:
+                        sb.Append(m.GetFloat(p).ToString("R", ci)); break;
+                    case ShaderPropertyType.Int:
+                        sb.Append(m.GetInteger(p)); break;
+                    case ShaderPropertyType.Texture:
+                        var t = m.GetTexture(p);
+                        sb.Append(t == null ? 0 : t.GetInstanceID());
+                        var st = m.GetTextureScale(p); var of = m.GetTextureOffset(p);
+                        sb.Append(',').Append(st.x.ToString("R", ci)).Append(',').Append(st.y.ToString("R", ci)).Append(',').Append(of.x.ToString("R", ci)).Append(',').Append(of.y.ToString("R", ci)); break;
+                }
+            }
+            return sb.ToString();
+        }
+
+        static HashSet<string> AnimatedProperties(IEnumerable<AnimationClip> clips)
+        {
+            var set = new HashSet<string>();
+            foreach (var c in clips)
+                foreach (var b in AnimationUtility.GetCurveBindings(c))
+                    if (b.propertyName.StartsWith("material."))
+                    {
+                        string p = b.propertyName.Substring(9);
+                        int d = p.IndexOf('.');
+                        set.Add(d < 0 ? p : p.Substring(0, d));
+                    }
+            return set;
         }
 
         static bool IsMitToon(Material m) => m != null && m.shader != null && m.shader.name.StartsWith("MitToon/");

@@ -187,11 +187,6 @@ float3 LumiSampleSHAverage()
     if (lumiLVActive > 0.5) return max(lumiL0, 0);
     return max(float3(unity_SHAr.w, unity_SHAg.w, unity_SHAb.w) + float3(unity_SHBr.z, unity_SHBg.z, unity_SHBb.z) / 3.0, 0);
 }
-float3 LumiSHDominantDirection()
-{
-    if (lumiLVActive > 0.5) return (lumiL1r + lumiL1g + lumiL1b) * 0.333333;
-    return unity_SHAr.xyz * 0.333333 + unity_SHAg.xyz * 0.333333 + unity_SHAb.xyz * 0.333333;
-}
 void LumiGetSHL1(out float3 r, out float3 g, out float3 b)
 {
     if (lumiLVActive > 0.5) { r = lumiL1r; g = lumiL1g; b = lumiL1b; return; }
@@ -374,7 +369,6 @@ float LumiSampleSceneEyeDepth(float2 uv)
     return LumiRawToEyeDepth(raw, uv);
 }
 
-float2 LumiScreenTexelSize()     { return _ScreenParams.zw - 1.0; }
 
 #if defined(SHADOWS_SCREEN) && !defined(UNITY_NO_SCREENSPACE_SHADOWS)
     #define LUMI_HAS_SCREEN_SHADOW 1

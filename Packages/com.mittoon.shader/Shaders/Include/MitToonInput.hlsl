@@ -61,7 +61,7 @@ CBUFFER_START(UnityPerMaterial)
     float4 _LightDirOverride;
     float  _TessEdgeLength, _TessMax, _TessPhong, _TessFadeStart, _TessFadeEnd;
     float  _LightColorMode, _LightMapMode, _UnlitIntensity, _LightViewYaw, _LightViewPitch;
-    float  _URPShading, _URPMixDiffuse, _URPMixSpecular, _ShadowModel, _RimModel;
+    float  _HDRPShading, _HDRPMixDiffuse, _HDRPMixSpecular, _ShadowModel, _RimModel;
     float  _Cull;
     float  _AutoShadowColor, _AutoShadowHue, _AutoShadowDarkness, _QLodDistance;
     float  _AddLightSoftness, _AddLightCastShadow;
@@ -70,6 +70,7 @@ CBUFFER_START(UnityPerMaterial)
     float4 _FlipbookTex_ST, _FlipbookColor, _FlipbookGrid;
     float4 _BackfaceColor; float _BackfaceMainBlend, _BackfaceFlipNormal;
     float  _RefractStrength, _RefractIOR, _RefractRoughness, _RefractDispersion; float4 _RefractColor;
+    float  _RefractThickness, _RefractFacet;
     float  _WobbleStrength, _WobbleSpeed, _WobbleFrequency, _WobbleGust, _WobbleVertexColor; float4 _WobbleDir;
     float  _MirrorVisibility, _CameraVisibility, _UVTileUV, _UVTileHide;
     float  _ShadowCasterBias, _ShadowCasterNormalBias, _ShadowCasterBiasView;
@@ -83,7 +84,7 @@ CBUFFER_START(UnityPerMaterial)
     float  _ShadowTerminatorFade;
     float  _ContactShadowLength, _ContactShadowThickness, _ContactShadowStrength, _ContactShadowSteps;
     float  _ContactShadowBias, _ContactShadowMinDelta, _ContactShadowSoftness, _ContactShadowEndFade, _ContactShadowJitter;
-    float  _NoiseBlur;
+    float  _NoiseBlur, _NoiseBlurSamples, _NoiseBlurDistance;
     float  _ContactShadowDistanceScale, _ContactShadowMaxDistance, _ContactShadowMaskStrength;
     // SSS / backlight
     float4 _SSSColor;
@@ -125,7 +126,7 @@ CBUFFER_START(UnityPerMaterial)
     float  _GlitterDensity, _GlitterSize, _GlitterSensitivity, _GlitterSpeed, _GlitterRandomColor, _GlitterEnableLighting, _GlitterShadowMask, _GlitterUV;
     // Emission
     float4 _EmissionColor, _EmissionMap_ST, _EmissionScroll, _EmissionBlink;
-    float  _EmissionMainStrength;
+    float  _EmissionMainStrength, _EmissionStrength, _Emission2Strength, _Emission3Strength, _Emission4Strength;
     float  _UseEmission2, _Emission2UV;
     float4 _Emission2Color, _Emission2Map_ST, _Emission2Scroll, _Emission2Blink;
     float  _UseEmission3, _Emission3UV;
@@ -139,6 +140,8 @@ CBUFFER_START(UnityPerMaterial)
     float  _Emission3Rainbow, _Emission3RainbowSpeed, _Emission3RainbowScale, _Emission3RainbowMode;
     float  _AudioLinkBand, _AudioLinkStrength, _AudioLinkMin, _AudioLinkDelay;
     float  _UseAudioLink, _UseEmission;
+    float  _ALReactRim, _ALReactRimBand, _ALReactHue, _ALReactHueBand, _ALReactBounce, _ALReactBounceBand, _ALReactOutline, _ALReactOutlineBand;
+    float4 _ALReactOutlineColor, _ALReactHueMask_ST, _ALReactBounceMask_ST;
     float  _Emission2AudioLink, _Emission2ALBand, _Emission2ALStrength, _Emission2ALMin, _Emission2ALDelay;
     float  _Emission3AudioLink, _Emission3ALBand, _Emission3ALStrength, _Emission3ALMin, _Emission3ALDelay;
     // Dissolve / fade
@@ -205,7 +208,12 @@ CBUFFER_START(UnityPerMaterial)
     float  _Outline2Width, _Outline2MainBlend, _Outline2EnableLighting, _Outline2ZBias, _Outline2Silhouette;
     float4 _Outline2Color;
     float  _RimEnvLight, _Rim2EnvLight, _Rim3EnvLight;
-    float  _DstBlendAdd;
+    float  _UsePCSS, _PCSSLightSize, _PCSSMaxBlur, _PCSSSamples, _PCSSToon;
+    float  _PCSSWorldLight;
+    float  _PCSSShadowStrength, _DstBlendAdd, _PCSSBorder;
+    float4 _PCSSShadowColor, _PCSSBorderColor, _PCSSReceiveMask_ST;
+    float  _PCSSBorderWidth, _PCSSShading, _PCSSNormalStrength, _PCSSDistanceFade, _PCSSShadowColorStrength, _PCSSAutoColor;
+    float  _PCSSShadingBlur, _PCSSMinBlur, _PCSSSearchScale, _PCSSReceiverBias, _PCSSShadingBorder, _PCSSJitter, _PCSSTexelFilter, _PCSSShadowKeep;
     float4 _OutlineLitColor;
     float  _OutlineLitApplyTex, _OutlineLitScale, _OutlineLitOffset, _OutlineLitShadowReceive;
     // v1.3: richness
@@ -242,12 +250,12 @@ CBUFFER_END
 // set globally by the VRChat client (0 = normal view)
 float _VRChatMirrorMode;
 float _VRChatCameraMode;
-// the URP shading model: its code only in the variants that use it (a keyword; with a uniform branch alone every variant
+// the HDRP shading model: its code only in the variants that use it (a keyword; with a uniform branch alone every variant
 // compiled it, a quarter of the compile time of a typical material)
-#if defined(_LUMI_URPSHADING)
-    #define LUMI_URP_MODEL (_URPShading > 0.5)
+#if defined(_LUMI_HDRPSHADING)
+    #define LUMI_HDRP_MODEL (_HDRPShading > 0.5)
 #else
-    #define LUMI_URP_MODEL false
+    #define LUMI_HDRP_MODEL false
 #endif
 // the avatar's scale at this pixel (see LumiVertexScale; set by LumiBuildInput): lengths in m / cm are multiplied by it
 static float lumiAvatarScale = 1.0;
@@ -259,6 +267,7 @@ Texture2D _BumpMap, _Bump2Map, _Bump2Mask;
 Texture2D _DetailAlbedoMap, _DetailNormalMap, _DetailMask;
 Texture2D _ParallaxMap;
 Texture2D _MaskMap, _MetallicMap, _SmoothnessMap, _OcclusionMap;
+Texture2D _PCSSReceiveMask;
 Texture2D _ShadowColorTex, _Shadow2ndColorTex, _ShadowMaskTex, _ShadowRampTex, _Shadow3rdColorTex, _ShadowBorderMask, _ShadowBlurMask, _RimShadeMask, _MainColorAdjustMask;
 Texture2D _SSSMap, _BacklightMask;
 Texture2D _AnisoShiftMap, _AnisoMask;
@@ -279,6 +288,20 @@ Texture2D _ALMask;
 Texture2D _EdgeTintMask;
 TextureCube _ReflCube;
 Texture2D _AudioTexture;       float4 _AudioTexture_TexelSize;
+Texture2D _ALReactHueMask, _ALReactBounceMask;
+// AudioLink: the level of a band now (0 - 1); 0 in worlds without AudioLink
+float LumiALLevel(float band)
+{
+    if (_UseALSolo < 0.5 || _AudioTexture_TexelSize.z <= 16) return 0;   // the AudioLink module is off / no AudioLink here
+    return _AudioTexture.Load(int3(0, (int)band, 0)).r;
+}
+// turns a colour around the grey axis (hue shift, brightness kept)
+float3 LumiHueTurn(float3 c, float a)
+{
+    const float3 k = 0.57735027;
+    float sa, ca; sincos(a, sa, ca);
+    return c * ca + cross(k, c) * sa + k * dot(k, c) * (1.0 - ca);
+}
 
 SamplerState sampler_linear_clamp;
 SamplerState sampler_trilinear_clamp;

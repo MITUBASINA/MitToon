@@ -62,7 +62,7 @@ namespace MitToon.Editor
             ("_UseFillLight", "_LUMI_FILLLIGHT"), ("_UseGradient", "_LUMI_GRADIENT"), ("_UseHatch", "_LUMI_HATCH"),
             ("_UseAngelRing", "_LUMI_ANGELRING"), ("_UseHologram", "_LUMI_HOLOGRAM"), ("_CompatShading", "_LUMI_COMPAT"),
             ("_UseDepthShadow", "_LUMI_DEPTHSHADOW"), ("_UseInkLine", "_LUMI_INKLINE"), ("_UseFPSMode", "_LUMI_FPSMODE"),
-            ("_URPShading", "_LUMI_URPSHADING"),
+            ("_HDRPShading", "_LUMI_HDRPSHADING"),
         };
 
 
@@ -526,6 +526,7 @@ namespace MitToon.Editor
 
             Category("影", "Shadows");
             DrawShadow();
+            DrawPCSS();
             DrawFace();
             DrawEyeGuard();
 
@@ -561,6 +562,7 @@ namespace MitToon.Editor
             Category("エフェクト", "Effects");
             DrawProcedural();
             DrawRefraction();
+            DrawFur();
             DrawDissolve();
 
             Category("形状 & 動き", "Shape & Motion");
@@ -1045,8 +1047,8 @@ namespace MitToon.Editor
             {
                 Prop("_ShadowModel");
                 if (!Searching && Mathf.RoundToInt(F("_ShadowModel")) == 2)
-                    Info("陰影だけ URP (ランバート + 法線方向の環境光) になります。影の色と境界は使われず、ハイライト・リムライト・マットキャップなどは MitToon のままです。",
-                         "Only the diffuse shading is URP's (lambert + ambient along the normal). Shadow colours and borders are not used; highlights, rims and matcaps stay MitToon's.", MessageType.None);
+                    Info("陰影だけ HDRP (Disney 拡散 + 法線方向の環境光) になります。影の色と境界は使われず、ハイライト・リムライト・マットキャップなどは MitToon のままです。",
+                         "Only the diffuse shading is HDRP's (Disney diffuse + ambient along the normal). Shadow colours and borders are not used; highlights, rims and matcaps stay MitToon's.", MessageType.None);
                 else if (!Searching && Mathf.RoundToInt(F("_ShadowModel")) == 1)
                     Info("陰影だけ lilToon の計算 (lilToon のライトの向きと色、3段の影色) になります。ハイライト・リムライト・マットキャップなどは MitToon のままで、lilToon の影に合わせて消えます。",
                          "Only the diffuse shading uses lilToon's maths (its light direction and colour, 3 shadow colours). Highlights, rims and matcaps stay MitToon's and follow the lilToon shadow.", MessageType.None);
@@ -1079,11 +1081,11 @@ namespace MitToon.Editor
             Prop("_ReceiveCastShadow");
             if (When(!compat)) Props("_ReceiveShadowStrength", "_CastShadowSoftness", "_CastShadowOnly");
             if (compat && !Searching)
-                Info("lilToon 方式では、上の「1影で落ち影を受ける」「2影で落ち影を受ける」を上げると落ち影が出ます (lilToon と同じ)。接触影、SSAO、目の影除けもこの方式で使えます。",
-                     "In the lilToon model, raise \"1st / 2nd Receive Shadow\" above to show cast shadows (as in lilToon). Contact shadows, SSAO and the eye shadow guard work in this model too.", MessageType.None);
-            if (F("_URPShading") > 0.5f && !Searching)
-                Info("URP 方式では影の色は使われず、落ち影は物理ベースで暗くなります (強さは「落ち影を受ける」)。「トゥーン度」を上げると 1影の境界とぼかしで陰影が段になります (0 で URP と同じ)。接触影、SSAO、目の影除けもこの方式で使えます。",
-                     "In the URP model the shadow colours and borders are not used; cast shadows darken physically (strength: Receive Shadow). Contact shadows, SSAO and the eye shadow guard work in this model too.", MessageType.None);
+                Info("lilToon 方式では、上の「1影で落ち影を受ける」「2影で落ち影を受ける」を上げると落ち影が出ます (lilToon と同じ)。接触影、SSAO、目の影除け、高品質な影もこの方式で使えます。",
+                     "In the lilToon model, raise \"1st / 2nd Receive Shadow\" above to show cast shadows (as in lilToon). Contact shadows, SSAO, the eye shadow guard and soft shadows (PCSS) work in this model too.", MessageType.None);
+            if (F("_HDRPShading") > 0.5f && !Searching)
+                Info("HDRP 方式では影の色は使われず、落ち影は物理ベースで暗くなります (強さは「落ち影を受ける」)。「トゥーン度」を上げると 1影の境界とぼかしで陰影が段になります (0 で HDRP と同じ)。接触影、SSAO、目の影除け、高品質な影もこの方式で使えます。",
+                     "In the HDRP model the shadow colours and borders are not used; cast shadows darken physically (strength: Receive Shadow). Contact shadows, SSAO, the eye shadow guard and soft shadows (PCSS) work in this model too.", MessageType.None);
             Sub("AO / マスク", "AO / Masks");
             if (When(!compat)) Prop("_ShadowAOShift");
             if (When(compat))
@@ -1118,8 +1120,8 @@ namespace MitToon.Editor
         }
 
         bool Compat { get { var p = P("_CompatShading"); return p != null && p.floatValue > 0.5f; } }
-        // the MitToon model can take only its shadow (lilToon / URP) or only its rim lights (lilToon) from another model
-        bool MitModel => !Compat && F("_URPShading") < 0.5f;
+        // the MitToon model can take only its shadow (lilToon / HDRP) or only its rim lights (lilToon) from another model
+        bool MitModel => !Compat && F("_HDRPShading") < 0.5f;
         bool ShadowLil => MitModel && Mathf.RoundToInt(F("_ShadowModel")) == 1;
         bool RimLil => MitModel && Mathf.RoundToInt(F("_RimModel")) == 1;
 
@@ -1128,11 +1130,11 @@ namespace MitToon.Editor
         {
             var p = P("_CompatShading");
             if (!Show(p)) return;
-            var pu = P("_URPShading");
+            var pu = P("_HDRPShading");
             var label = new GUIContent(T("計算方式", "Shading Model"),
-                T("影、リム、マットキャップ、逆光、ライティングで共通の切り替えです。lilToon は lilToon から移行したマテリアルの見た目をおおまかに再現します。URP は Universal Render Pipeline の Lit シェーダーと同じ物理ベースのライティング (ランバート + GGX、ライトプローブと反射プローブ) です。lilToon / URP の間は MitToon 独自の陰影や質感の機能は使われません (リムライト、オフセットリムライト、トゥーン度はどの方式でも働きます)。MitToon 方式のまま、影だけ・リムライトだけを lilToon / URP 式にすることもできます (「影の方式」「リムライトの方式」)。",
-                  "One switch shared by shadow, rim, matcap, backlight and lighting. lilToon roughly reproduces the look of a material migrated from lilToon. URP is the physically based lighting of the Universal Render Pipeline's Lit shader (lambert + GGX, light probes and the reflection probe). MitToon's own shading and material features are skipped in lilToon / URP. In MitToon, only the shadow or only the rim lights can use another model (Shadow Model / Rim Light Model)."));
-            var opts = new[] { new GUIContent("MitToon"), new GUIContent("lilToon"), new GUIContent(T("URP (物理ベース)", "URP (physically based)")) };
+                T("影、リム、マットキャップ、逆光、ライティングで共通の切り替えです。lilToon は lilToon から移行したマテリアルの見た目をおおまかに再現します。HDRP は High Definition Render Pipeline の Lit シェーダーと同じ物理ベースのライティング (Disney 拡散 + GGX / Smith、多重散乱の補正、ライトプローブと反射プローブ、AO からの鏡面遮蔽) です。lilToon / HDRP の間は MitToon 独自の陰影や質感の機能は使われません (リムライト、オフセットリムライト、トゥーン度はどの方式でも働きます)。MitToon 方式のまま、影だけ・リムライトだけを lilToon / HDRP 式にすることもできます (「影の方式」「リムライトの方式」)。",
+                  "One switch shared by shadow, rim, matcap, backlight and lighting. lilToon roughly reproduces the look of a material migrated from lilToon. HDRP is the physically based lighting of the High Definition Render Pipeline's Lit shader (Disney diffuse + GGX / Smith, multiple scattering compensation, light probes, the reflection probe and specular occlusion from AO). MitToon's own shading and material features are skipped in lilToon / HDRP. In MitToon, only the shadow or only the rim lights can use another model (Shadow Model / Rim Light Model)."));
+            var opts = new[] { new GUIContent("MitToon"), new GUIContent("lilToon"), new GUIContent(T("HDRP (物理ベース)", "HDRP (physically based)")) };
             int cur = pu != null && pu.floatValue > 0.5f ? 2 : (p.floatValue > 0.5f ? 1 : 0);
             EditorGUI.showMixedValue = p.hasMixedValue || (pu != null && pu.hasMixedValue);
             EditorGUI.BeginChangeCheck();
@@ -1145,8 +1147,8 @@ namespace MitToon.Editor
                 foreach (var t in me.targets) SyncKeywords((Material)t);
             }
             if (pu != null && pu.floatValue > 0.5f)
-                Info("URP の Lit シェーダーと同じ計算で光を受けます。使われるのはベースカラー、ノーマルマップ、メタリック、スムースネス、AO、発光です (トゥーンの影、ライトの明るさ制限、MitToon GI は使われません)。",
-                     "Lit like the URP Lit shader. Uses base colour, normal map, metallic, smoothness, AO and emission (no toon shadow, light limits or MitToon GI).", MessageType.None);
+                Info("HDRP の Lit シェーダーと同じ計算で光を受けます。使われるのはベースカラー、ノーマルマップ、メタリック、スムースネス、AO、発光です (トゥーンの影、ライトの明るさ制限、MitToon GI は使われません)。",
+                     "Lit like the HDRP Lit shader. Uses base colour, normal map, metallic, smoothness, AO and emission (no toon shadow, light limits or MitToon GI).", MessageType.None);
             EditorGUILayout.Space(2);
         }
 
@@ -1179,12 +1181,12 @@ namespace MitToon.Editor
             Props("_EnvColorStrength", "_LightColorStrength", "_DarkColorReduce", "_DarkColorThreshold");
             Info("ライトプローブ、反射プローブ (景色)、近くのポイントライト、平行光源を解析して、光の方向・キーライトと環境光の配分・色を自動で決めます。環境光が強すぎて平坦なワールドでは一部をキーライトに回して立体感を出します。暗い場所では環境の色をほぼ無彩色にします。",
                  "Analyses light probes, the reflection probe (scenery), nearby point lights and the directional light to pick the light direction, the key / ambient balance and the color. In flat worlds part of the ambient becomes a key light. In the dark the ambient color is almost neutral.", MessageType.None);
-            if (When(!Compat && F("_URPShading") < 0.5f))
+            if (When(!Compat && F("_HDRPShading") < 0.5f))
             {
-                Sub("URP の良い所を取り入れる", "Take the Good Parts of URP");
-                Props("_URPMixDiffuse", "_URPMixSpecular");
-                Info("トゥーンの影や MitToon の明るさ制限はそのままに、URP の光の受け方を混ぜます。陰影: 光の向きに沿ったなめらかな陰影と、法線方向の環境光による影の中の立体感。ハイライトと映り込み: URP の GGX ハイライトと、縁ほど強くなる映り込み (フレネル)。",
-                     "Mixes URP's way of receiving light while keeping the toon shadow and MitToon's light limits. Shading: smooth shading along the light and volume inside the shadow from ambient along the normal. Highlights and reflections: URP's GGX highlight and reflections that grow at the edges (fresnel).", MessageType.None);
+                Sub("HDRP の良い所を取り入れる", "Take the Good Parts of HDRP");
+                Props("_HDRPMixDiffuse", "_HDRPMixSpecular");
+                Info("トゥーンの影や MitToon の明るさ制限はそのままに、HDRP の光の受け方を混ぜます。陰影: 光の向きに沿ったなめらかな陰影と、法線方向の環境光による影の中の立体感。ハイライトと映り込み: HDRP の GGX ハイライト (多重散乱の補正つき) と、縁ほど強くなる映り込み (フレネル)。",
+                     "Mixes HDRP's way of receiving light while keeping the toon shadow and MitToon's light limits. Shading: smooth shading along the light and volume inside the shadow from ambient along the normal. Highlights and reflections: HDRP's GGX highlight and reflections that grow at the edges (fresnel).", MessageType.None);
             }
             Sub("ライトの計算方式", "Light Model");
             Props("_LightColorMode", "_LightMapMode");
@@ -1252,12 +1254,14 @@ namespace MitToon.Editor
         {
             if (!Module("ss", "スクリーンスペース (SSAO / 落ち影)", "Screen Space (SSAO / Shadows)", null, false, true)) return;
             Prop("_NoiseBlur");     // spreads the sample origins over a disk: a real blur of AO / shadows at no extra cost   // 2x2 average of the dots of SSAO / contact / soft / PCSS shadows
+            if (When(F("_NoiseBlur") > 0.5)) Props("_NoiseBlurSamples", "_NoiseBlurDistance");   // lighter blur: fewer taps / off for far avatars
             if (Module("ssao", "SSAO (アンビエントオクルージョン)", "SSAO", "_UseSSAO", true))
             {
                 SSAODebugButton();
                 Props("_SSAOStrength", "_SSAORadius", "_SSAOColor", "_SSAOAlbedoTint");
                 Sub("品質", "Quality");
-                Props("_SSAOMethod", "_SSAOSamples", "_SSAOJitter");
+                Prop("_SSAOMethod");
+                Props("_SSAOSamples", "_SSAOJitter");
                 Sub("形", "Shape");
                 Props("_SSAOSoftness", "_SSAOThickness", "_SSAOFalloff", "_SSAOBias", "_SSAONormalStrength");
                 Sub("マルチスケール", "Multi Scale");
@@ -1305,6 +1309,119 @@ namespace MitToon.Editor
         }
 
         // depth effects need _CameraDepthTexture: only rendered while a shadowed directional light exists (same as Poiyomi's DepthGet)
+        void DrawPCSS()
+        {
+            if (!collecting && !Searching)
+            {
+                var tm = me.targets.Cast<Material>().ToArray();
+                if (tm.Any(m => m.HasProperty("_UsePCSS") && m.GetFloat("_UsePCSS") < 0.5f && MitToonShadowLight.HasShadowLight(m)))
+                {
+                    Info("このアバターには影ライトがありますが、このマテリアルは「高品質な影」がオフなので影ライトの影が出ません。",
+                         "This avatar has a Shadow Light, but Soft Shadows is off in this material, so the Shadow Light casts no shadow here.", MessageType.Warning);
+                    if (GUILayout.Button(T("アバターの全マテリアルで高品質な影をオンにする", "Turn Soft Shadows on in all materials of the avatar")))
+                        MitToonShadowLight.EnablePCSSOnAvatars(tm);
+                }
+            }
+            if (!Module("pcss", "高品質な影 (PCSS)", "Soft Shadows (PCSS)", "_UsePCSS")) return;
+            if (!collecting && !Searching)
+            {
+                bool blocked = me.targets.Cast<Material>().Any(m => !ShadowLightBlend(m));
+                if (blocked)
+                    Info("半透明、または Alpha To Coverage のカットアウトでは影ライトの影は出ません (影付きスポットライトの柔らかい影は出ます)。",
+                         "Transparent materials and cutout with Alpha To Coverage show no Shadow Light shadow (soft shadows of shadowed spot lights still work).", MessageType.Warning);
+                if (GUILayout.Button(T("このマテリアルのアバターに影ライトを追加", "Add Shadow Light to avatars using this material")))
+                    MitToonShadowLight.AddForMaterials(me.targets.Cast<Material>().ToArray());
+            }
+            Sub("基本", "Basics");
+            Props("_PCSSShadowStrength", "_PCSSShading");
+            Sub("落ち影の形", "Cast Shadow Shape");
+            Props("_PCSSBorder", "_PCSSToon", "_PCSSLightSize", "_PCSSMinBlur", "_PCSSMaxBlur");
+            Sub("陰影 (光の裏側)", "Shading (faces turned away)");
+            Props("_PCSSShadingBorder", "_PCSSShadingBlur", "_PCSSNormalStrength");
+            Sub("影の色", "Shadow Colour");
+            Props("_PCSSShadowKeep", "_PCSSShadowColor", "_PCSSShadowColorStrength", "_PCSSAutoColor");
+            Sub("影の境界の色", "Shadow Border Colour");
+            Props("_PCSSBorderColor", "_PCSSBorderWidth");
+            Sub("品質", "Quality");
+            Props("_PCSSSamples", "_PCSSJitter", "_PCSSTexelFilter", "_PCSSSearchScale", "_PCSSReceiverBias");
+            Sub("範囲", "Range");
+            Tex("_PCSSReceiveMask");
+            Prop("_PCSSDistanceFade");
+            Sub("ワールドの光から推測", "From the World's Light");
+            if (!collecting && !Searching)
+                Info("影ライトはアバターに付いているので、ワールドの光の向きには動けません。オンにすると、陰影はワールドの光 (ディレクショナルライト、ライトプローブ、反射プローブ、近くのポイントライト) の向きで付き、影ライトは落ち影だけを担当します。",
+                     "The shadow light is attached to the avatar, so it cannot turn to the world's light. When on, the shading follows the world's light (directional light, light probes, reflection probe, nearby point lights) and the shadow light only adds its cast shadow.", MessageType.None);
+            Prop("_PCSSWorldLight");
+            if (!collecting && !Searching) DrawShadowLightFollow();
+            EndModule();
+        }
+
+        // follow / placement of the shadow light (a scene object, not a material setting): read once per material selection
+        static int slFor;
+        static MitToonShadowLight.Follow slFollow;
+        static MitToonShadowLight.Aim slAim;
+        static float slDist = 2f, slAngle = 45f;
+        static bool slLock;
+        void DrawShadowLightFollow()
+        {
+            Sub("影ライトの追従と位置", "Shadow Light Follow & Position");
+            var mats = me.targets.Cast<Material>().ToArray();
+            int id = mats[0].GetInstanceID();
+            if (slFor != id)
+            {
+                slFor = id;
+                var l = MitToonShadowLight.LightsFor(mats).FirstOrDefault();
+                if (l != null) { slFollow = MitToonShadowLight.CurrentFollow(l); slAngle = l.spotAngle; slLock = MitToonShadowLight.CurrentLock(l); slDist = MitToonShadowLight.CurrentDistance(l); }
+            }
+            slFollow = (MitToonShadowLight.Follow)EditorGUILayout.Popup(T("追従先", "Follow"), (int)slFollow, JP ? MitToonShadowLight.FollowJP : MitToonShadowLight.FollowEN);
+            slAim = (MitToonShadowLight.Aim)EditorGUILayout.Popup(T("光の位置", "Light Position"), (int)slAim, JP ? MitToonShadowLight.AimJP : MitToonShadowLight.AimEN);
+            slDist = EditorGUILayout.Slider(T("頭からの距離 (m)", "Distance from Head (m)"), slDist, 0.4f, 5f);
+            slAngle = EditorGUILayout.Slider(new GUIContent(T("照らす範囲 (角度)", "Cone Angle"), T("狭く遠いほど影が細かくなります (影マップがアバターに集中する)。", "Narrower and farther gives finer shadows (the shadow map covers the avatar only).")), slAngle, 20f, 120f);
+            slLock = EditorGUILayout.Toggle(new GUIContent(T("回転を固定 (光の向きをワールドに固定)", "Lock Rotation (fixed light direction in the world)"),
+                T("位置は追従先に付いていき、光の向きはアバターを読み込んだ時の向きのまま変わりません。", "The light moves with the followed part, but keeps the direction it had when the avatar loaded.")), slLock);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button(T("影ライトに適用", "Apply to Shadow Light")))
+                    MitToonShadowLight.PlaceForMaterials(mats, slFollow, slAim, slDist, slAngle, slLock);
+                if (GUILayout.Button(T("影ライトを選択", "Select Shadow Light")))
+                    MitToonShadowLight.SelectForMaterials(mats);
+            }
+
+            // shadow map settings of the light itself, applied at once
+            Sub("影ライトの影の設定 (ライト側)", "Shadow Light Shadow Map (on the light)");
+            if (slLights == null || slLightsFor != id || slLights.Any(x => x == null)) { slLightsFor = id; slLights = MitToonShadowLight.LightsFor(mats); }
+            if (slLights.Length == 0) { EditorGUILayout.LabelField(T("影ライトがありません", "No Shadow Light")); return; }
+            var l0 = slLights[0];
+            EditorGUI.BeginChangeCheck();
+            float bias = EditorGUILayout.Slider(new GUIContent(T("影のバイアス", "Shadow Bias"), T("小さいほど近い影 (前髪から顔など) が出ます。大きくすると影が消えます。", "Smaller shows close shadows (bangs on the face). Larger removes them.")), l0.shadowBias, 0f, 0.05f);
+            float nbias = EditorGUILayout.Slider(new GUIContent(T("ノーマルバイアス", "Normal Bias"), T("自己影のノイズが出る時に少し上げます。", "Raise a little when self shadows get noisy.")), l0.shadowNormalBias, 0f, 1f);
+            var res = (UnityEngine.Rendering.LightShadowResolution)EditorGUILayout.Popup(T("影の解像度 (品質設定)", "Shadow Resolution (quality)"), Mathf.Max(0, (int)l0.shadowResolution),
+                JP ? new[] { "低", "中", "高", "最高" } : new[] { "Low", "Medium", "High", "Very High" });
+            int[] customs = { 0, 1024, 2048, 4096, 8192 };
+            int ci = System.Array.IndexOf(customs, l0.shadowCustomResolution); if (ci < 0) ci = 0;
+            ci = EditorGUILayout.Popup(new GUIContent(T("影の解像度 (固定)", "Shadow Resolution (fixed)"), T("画面の大きさで解像度が変わらないよう固定します。大きいほど細かく、重くなります (VRAM: 2048=16MB、4096=64MB、8192=256MB)。", "Fixes the size so it does not change with the screen. Larger is finer and heavier (VRAM: 2048 = 16 MB, 4096 = 64 MB, 8192 = 256 MB).")), ci,
+                JP ? new[] { "自動 (品質設定)", "1024", "2048", "4096", "8192" } : new[] { "Auto (quality)", "1024", "2048", "4096", "8192" });
+            int custom = customs[ci];
+            float near = EditorGUILayout.Slider(new GUIContent(T("ニアプレーン", "Near Plane"), T("ライトのすぐ近くの物が影を落とさない距離です。", "Objects closer to the light than this cast no shadow.")), l0.shadowNearPlane, 0.05f, 1f);
+            float range = EditorGUILayout.Slider(T("ライトの届く距離 (m)", "Light Range (m)"), l0.range, 1f, 20f);
+            if (EditorGUI.EndChangeCheck())
+            {
+                Undo.RecordObjects(slLights, "MitToon Shadow Light Settings");
+                foreach (var x in slLights) { x.shadowBias = bias; x.shadowNormalBias = nbias; x.shadowResolution = res; x.shadowCustomResolution = custom; x.shadowNearPlane = near; x.range = range; EditorUtility.SetDirty(x); }
+            }
+        }
+        static Light[] slLights;
+        static int slLightsFor;
+
+        // the shadow light darkens through Blend One SrcAlpha in ForwardAdd: opaque, or cutout without Alpha To Coverage
+        public static bool ShadowLightBlend(Material m)
+        {
+            if (!m.HasProperty("_RenderMode")) return false;
+            int mode = Mathf.RoundToInt(m.GetFloat("_RenderMode"));
+            if (mode == 0) return true;
+            return mode == 1 && !(m.HasProperty("_AlphaToMask") && m.GetFloat("_AlphaToMask") > 0.5f);
+        }
+
         void DrawDepthLight()
         {
             if (!Module("depthlight", "深度ライト (このグループの効果をどのワールドでも使う)", "Depth Light (use this group in every world)")) return;
@@ -1696,6 +1813,7 @@ namespace MitToon.Editor
             if (Module("emission", "発光1", "Emission 1", "_UseEmission", true))
             {
                 Tex("_EmissionMap", "_EmissionColor", "scroll:_EmissionScroll");
+                Prop("_EmissionStrength");
                 Tex("_EmissionMask");
                 BlinkVec("_EmissionBlink");
                 Prop("_EmissionMainStrength");
@@ -1713,6 +1831,7 @@ namespace MitToon.Editor
                 if (Module("emission" + n, "発光" + n, "Emission " + n, "_UseEmission" + n, true))
                 {
                     Tex(e + "Map", e + "Color", e + "UV", "scroll:" + e + "Scroll");
+                    Prop(e + "Strength");
                     Tex(e + "Mask");
                     BlinkVec(e + "Blink");
                     Rainbow(e);
@@ -1748,10 +1867,24 @@ namespace MitToon.Editor
                 Sub("輪郭線", "Outline");
                 Prop("_ALOutline");
             }
+            // reactions: rims / matcaps, hue, bounce and outline follow the music (each with its own band; 0 = off, no cost)
+            Sub("反応: リム / マットキャップ", "Reaction: Rim / MatCap");
+            Props("_ALReactRim", "_ALReactRimBand");
+            Sub("反応: 色相", "Reaction: Hue");
+            Props("_ALReactHue", "_ALReactHueBand");
+            Tex("_ALReactHueMask");
+            Sub("反応: ふくらみ", "Reaction: Bounce");
+            Props("_ALReactBounce", "_ALReactBounceBand");
+            Tex("_ALReactBounceMask");
+            if (collecting || HasOutline((Material)me.target))
+            {
+                Sub("反応: 輪郭線", "Reaction: Outline");
+                Props("_ALReactOutline", "_ALReactOutlineColor", "_ALReactOutlineBand");
+            }
             Sub("AudioLink が無いワールド", "Worlds Without AudioLink");
             Prop("_ALNoSignal");
-            Info("音楽に合わせて光ります。発光1から4とは別に使えます。AudioLink が無いワールドでは「AudioLink が無いワールドでの明るさ」で光ります (0 で消えます)。「環境の光から色を作る」はワールドのライトと環境光の色合いを発光色に掛け、「レインボー」は色を虹色に流します。",
-                 "Glows to the music, apart from emission 1 to 4. In worlds without AudioLink it glows at the 'Level Without AudioLink' (0 = off). 'Color From Environment Light' tints the glow with the hue of the world's light and ambient, 'Rainbow' cycles it through the rainbow.", MessageType.None);
+            Info("音楽に合わせて光ります。発光1から4とは別に使えます。AudioLink が無いワールドでは「AudioLink が無いワールドでの明るさ」で光ります (0 で消えます)。「環境の光から色を作る」はワールドのライトと環境光の色合いを発光色に掛け、「レインボー」は色を虹色に流します。「反応」はリム / マットキャップの脈動、色相の回転、表面のふくらみ、輪郭線の太さと色を音楽に合わせます (0 で無効、AudioLink が無いワールドでは変化なし)。発光が要らなければ強さを 0 にしてください。",
+                 "Glows to the music, apart from emission 1 to 4. In worlds without AudioLink it glows at the 'Level Without AudioLink' (0 = off). 'Color From Environment Light' tints the glow with the hue of the world's light and ambient, 'Rainbow' cycles it through the rainbow. 'Reaction' pulses rims / matcaps, turns the hue, swells the surface and thickens / tints the outline with the music (0 = off; no change without AudioLink). Set Strength to 0 if you want no glow.", MessageType.None);
             EndModule();
         }
 
@@ -1813,12 +1946,63 @@ namespace MitToon.Editor
             EndModule();
         }
 
+        static void SwitchShader(Material[] mats, string name)
+        {
+            var sh = Shader.Find(name);
+            if (sh == null) return;
+            Undo.RecordObjects(mats, "MitToon Shader Switch");
+            foreach (var m in mats)
+            {
+                int q = m.renderQueue == m.shader.renderQueue ? -1 : m.renderQueue;   // follow the new shader's queue unless set by hand
+                m.shader = sh;
+                m.renderQueue = q;
+                if (name == GemShader && m.HasProperty("_RefractStrength") && m.GetFloat("_RefractStrength") < 0.001f) m.SetFloat("_RefractStrength", 1);
+                SyncKeywords(m);
+                EditorUtility.SetDirty(m);
+            }
+        }
+
         void DrawRefraction()
         {
             if (!Module("refraction", "疑似屈折 (宝石 / ガラス)", "Fake Refraction (gem / glass)")) return;
             Props("_RefractStrength", "_RefractIOR", "_RefractRoughness", "_RefractDispersion", "_RefractColor");
-            Info("反射プローブを屈折方向で読み、奥の景色が透けて見えるようにします。GrabPass を使わないので軽く、不透明のままでも使えます。",
-                 "Reads the reflection probe along the refracted ray so the scenery shows through. No grab pass: cheap and works on opaque materials.", MessageType.None);
+            var rmats = me.targets.Cast<Material>().ToArray();
+            if (rmats.All(IsGem))
+            {
+                Props("_RefractThickness", "_RefractFacet");
+                Info("MitToon Gem: 後ろの景色を画面から取り込み、実際に曲げて透かします (GrabPass 1 回)。厚みで曲がる量、カット面で宝石の面ごとの屈折、ぼかしですりガラスになります。",
+                     "MitToon Gem: grabs the scene behind and bends it through the surface (one GrabPass). Thickness sets the bend, Cut Facets bends per face like a cut gem, Blur makes frosted glass.", MessageType.None);
+                if (GUILayout.Button(T("通常の MitToon に戻す", "Back to MitToon")))
+                    SwitchShader(rmats, "MitToon/MitToon");
+            }
+            else
+            {
+                Info("反射プローブを屈折方向で読み、奥の景色が透けて見えるようにします。GrabPass を使わないので軽く、不透明のままでも使えます。",
+                     "Reads the reflection probe along the refracted ray so the scenery shows through. No grab pass: cheap and works on opaque materials.", MessageType.None);
+                if (GUILayout.Button(new GUIContent(T("MitToon Gem に切り替え (後ろの景色を実際に透かす)", "Switch to MitToon Gem (real see-through)"),
+                    T("宝石 / ガラス / 水晶向け。画面を 1 回取り込むので少し重くなります。", "For gems / glass / crystal. Grabs the screen once: a little heavier."))))
+                    SwitchShader(rmats, GemShader);
+            }
+            EndModule();
+        }
+
+        void DrawFur()
+        {
+            if (!Module("fur", "ファー (毛皮)", "Fur")) return;
+            var fmats = me.targets.Cast<Material>().ToArray();
+            if (fmats.All(IsFur))
+            {
+                Props("_FurLength", "_FurLayers", "_FurDensity", "_FurThickness", "_FurRandom");
+                Tex("_FurMask");
+                Props("_FurColor", "_FurTipColor", "_FurRootDark", "_FurLightWrap", "_FurRim", "_FurGravity", "_FurWind", "_FurLodDistance");
+                Info("MitToon Fur: 表面の上に毛の層を重ね、1 本ずつの毛を切り抜きます (テクスチャ不要)。密度は UV 1 マスあたりの本数、長さマスクの黒い所は毛なし。描く距離より遠いと毛を省き、近いほど層を増やします。",
+                     "MitToon Fur: stacks shell layers over the surface and cuts single strands (no texture needed). Density is strands per UV tile, black in the length mask means no fur. Beyond the draw distance the fur is skipped; layers grow as you get closer.", MessageType.None);
+                if (GUILayout.Button(T("通常の MitToon に戻す", "Back to MitToon")))
+                    SwitchShader(fmats, "MitToon/MitToon");
+            }
+            else if (GUILayout.Button(new GUIContent(T("MitToon Fur に切り替え", "Switch to MitToon Fur"),
+                T("ぬいぐるみ / けもみみ / しっぽ / ファー小物向け。層の数だけ描くので、使う所のマテリアルだけにしてください。", "For plush / animal ears / tails / fur trims. Draws once per layer: use it only on the materials that need it."))))
+                SwitchShader(fmats, FurShader);
             EndModule();
         }
 
@@ -2215,6 +2399,11 @@ namespace MitToon.Editor
         }
         static void SetIfDiffers(Material m, string p, float v) { if (m.HasProperty(p) && m.GetFloat(p) != v) m.SetFloat(p, v); }
 
+        public const string GemShader = "MitToon/MitToon Gem";
+        public static bool IsGem(Material m) => m != null && m.shader != null && m.shader.name == GemShader;
+        public const string FurShader = "MitToon/MitToon Fur";
+        public static bool IsFur(Material m) => m != null && m.shader != null && m.shader.name == FurShader;
+
         public static void SyncKeywords(Material m)
         {
             // plane meshes: the outline hull is drawn from both sides (no back face to draw)
@@ -2222,7 +2411,7 @@ namespace MitToon.Editor
                 m.SetFloat("_OutlineCull", m.GetFloat("_OutlinePlane") > 0.5f ? (float)CullMode.Off : (float)CullMode.Front);
             // clean blur: the GrabPass ("Always") only runs while Blur is on
             if (m.HasProperty("_NoiseBlur"))
-                m.SetShaderPassEnabled("Always", (m.GetFloat("_NoiseBlur") > 0.5f && !(m.HasProperty("_CompatShading") && m.GetFloat("_CompatShading") > 0.5f)));
+                m.SetShaderPassEnabled("Always", IsGem(m) || (m.GetFloat("_NoiseBlur") > 0.5f && !(m.HasProperty("_CompatShading") && m.GetFloat("_CompatShading") > 0.5f)));   // Gem: its refraction grab
             foreach (var (prop, kw) in KeywordMap)
             {
                 if (!m.HasProperty(prop)) continue;
@@ -2237,7 +2426,7 @@ namespace MitToon.Editor
             // per part models (only inside the MitToon model): lilToon shadow / lilToon rims
             if (m.HasProperty("_ShadowModel"))
             {
-                bool mit = !On("_CompatShading") && !On("_URPShading");
+                bool mit = !On("_CompatShading") && !On("_HDRPShading");
                 if (mit && Mathf.RoundToInt(m.GetFloat("_ShadowModel")) == 1) m.EnableKeyword("_LUMI_SHADE_LIL"); else m.DisableKeyword("_LUMI_SHADE_LIL");
                 if (mit && Mathf.RoundToInt(m.GetFloat("_RimModel")) == 1) m.EnableKeyword("_LUMI_RIM_LIL"); else m.DisableKeyword("_LUMI_RIM_LIL");
             }
@@ -2299,6 +2488,13 @@ namespace MitToon.Editor
                     m.SetOverrideTag("RenderType", "");
                     if (reset) m.renderQueue = -1;
                     break;
+            }
+            // the shadow light multiplies what is drawn by the output alpha (plain lights write 1, so nothing changes)
+            if (ShadowLightBlend(m))
+            {
+                m.SetFloat("_DstBlendAdd", (float)BlendMode.SrcAlpha);
+                // the shadow light darkens by the blend factor: Max (lilToon's add pass, kept by the conversion) ignores it
+                if (m.HasProperty("_UsePCSS") && m.GetFloat("_UsePCSS") > 0.5f && m.HasProperty("_BlendOpAdd")) m.SetFloat("_BlendOpAdd", (float)BlendOp.Add);
             }
         }
 

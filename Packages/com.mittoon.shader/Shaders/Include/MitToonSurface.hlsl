@@ -258,28 +258,28 @@ float3 LumiSampleEmission(LumiInputData d, LumiSurface s)
         em.rgb *= lerp(1, blinkS, _EmissionBlink.x) * LUMI_SAMPLE(_EmissionMask, LUMI_TF(_EmissionMask, d.uv0)).r;
         em.rgb *= lerp(1, s.albedo, _EmissionMainStrength);
         em.rgb = LumiEmissionRainbow(em.rgb, float4(_EmissionRainbow, _EmissionRainbowSpeed, _EmissionRainbowScale, _EmissionRainbowMode), d.uv0, d.posOS);
-        float3 e1 = em.rgb * em.a;
+        float3 e1 = em.rgb * em.a * _EmissionStrength;
         if (_UseAudioLink > 0.5) e1 *= LumiAudioLinkMul(float4(_AudioLinkBand, _AudioLinkStrength, _AudioLinkMin, _AudioLinkDelay), d.uv0);
         e += e1;
     }
     [branch] if (_UseEmission2 > 0.5)
     {
         float3 e2 = LumiEmissionLayer(d, _Emission2Map, _Emission2Mask, _Emission2Mask_ST, _Emission2Map_ST, _Emission2Color, _Emission2UV, _Emission2Scroll, _Emission2Blink,
-                                      float4(_Emission2Rainbow, _Emission2RainbowSpeed, _Emission2RainbowScale, _Emission2RainbowMode));
+                                      float4(_Emission2Rainbow, _Emission2RainbowSpeed, _Emission2RainbowScale, _Emission2RainbowMode)) * _Emission2Strength;
         if (_Emission2AudioLink > 0.5) e2 *= LumiAudioLinkMul(float4(_Emission2ALBand, _Emission2ALStrength, _Emission2ALMin, _Emission2ALDelay), d.uv0);
         e += e2;
     }
     [branch] if (_UseEmission3 > 0.5)
     {
         float3 e3 = LumiEmissionLayer(d, _Emission3Map, _Emission3Mask, _Emission3Mask_ST, _Emission3Map_ST, _Emission3Color, _Emission3UV, _Emission3Scroll, _Emission3Blink,
-                                      float4(_Emission3Rainbow, _Emission3RainbowSpeed, _Emission3RainbowScale, _Emission3RainbowMode));
+                                      float4(_Emission3Rainbow, _Emission3RainbowSpeed, _Emission3RainbowScale, _Emission3RainbowMode)) * _Emission3Strength;
         if (_Emission3AudioLink > 0.5) e3 *= LumiAudioLinkMul(float4(_Emission3ALBand, _Emission3ALStrength, _Emission3ALMin, _Emission3ALDelay), d.uv0);
         e += e3;
     }
     [branch] if (_UseEmission4 > 0.5)
     {
         float3 e4 = LumiEmissionLayer(d, _Emission4Map, _Emission4Mask, _Emission4Mask_ST, _Emission4Map_ST, _Emission4Color, _Emission4UV, _Emission4Scroll, _Emission4Blink,
-                                      float4(_Emission4Rainbow, _Emission4RainbowSpeed, _Emission4RainbowScale, _Emission4RainbowMode));
+                                      float4(_Emission4Rainbow, _Emission4RainbowSpeed, _Emission4RainbowScale, _Emission4RainbowMode)) * _Emission4Strength;
         if (_Emission4AudioLink > 0.5) e4 *= LumiAudioLinkMul(float4(_Emission4ALBand, _Emission4ALStrength, _Emission4ALMin, _Emission4ALDelay), d.uv0);
         e += e4;
     }
@@ -399,6 +399,11 @@ LumiSurface LumiInitSurface(LumiInputData d)
 #endif
     s.albedo = col.rgb;
     s.alpha = col.a;
+    [branch] if (_ALReactHue > 0.0001)   // AudioLink: the base colour turns its hue with the music
+    {
+        float m = _ALReactHueMask.SampleLevel(sampler_linear_clamp, LUMI_TF(_ALReactHueMask, d.uv0), 0).r;
+        s.albedo = max(LumiHueTurn(s.albedo, _ALReactHue * LumiALLevel(_ALReactHueBand) * m * 6.2831853), 0);
+    }
 
     // ---- Normal
     float3 nTS = float3(0, 0, 1);
