@@ -189,34 +189,6 @@ Shader "MitToon/MitToon Outline Tessellation"
         _ReceiveShadowStrength ("落ち影を受ける|Receive Shadows", Range(0, 1)) = 1
         [ToggleUI] _ReceiveCastShadow ("落ち影を受け取る (オフでも陰影や他の影は残る)|Receive Cast Shadows (off keeps shading and other shadows)", Float) = 1
         _CastShadowSoftness ("落ち影の縁のやわらかさ|Cast Shadow Edge Softness", Range(0, 1)) = 0.3
-        [ToggleUI] _UsePCSS ("高品質な影 (PCSS)|Soft Shadows (PCSS)", Float) = 0
-        _PCSSLightSize ("光源の大きさ (cm)|Light Size (cm)", Range(0, 50)) = 8
-        _PCSSMinBlur ("最小のぼけ幅 (cm, 接地部分も少しぼかす)|Min Blur (cm, softens contact too)", Range(0, 5)) = 0.3
-        _PCSSMaxBlur ("最大のぼけ幅 (cm)|Max Blur (cm)", Range(0.1, 30)) = 8
-        _PCSSSamples ("サンプル数 (多いほどなめらか、重い)|Samples (more = smoother, heavier)", Range(8, 64)) = 24
-        _PCSSSearchScale ("遮蔽物を探す範囲|Blocker Search Range", Range(0.5, 4)) = 1
-        _PCSSJitter ("ノイズの量 (0=模様が出る、1=細かいノイズ)|Noise (0 = patterns, 1 = fine noise)", Range(0, 1)) = 1
-        _PCSSTexelFilter ("影マップのなめらか補間|Smooth Shadow Map Lookup", Range(0, 1)) = 1
-        _PCSSReceiverBias ("受け側のバイアス (cm, 自己影のノイズ対策)|Receiver Bias (cm, against self shadow noise)", Range(0, 3)) = 0.2
-        _PCSSBorder ("落ち影の境界 (右ほど影が広がる)|Cast Shadow Border (right = larger shadow)", Range(0, 1)) = 0.5
-        _PCSSToon ("境界をくっきり (アニメ)|Sharpen Edge (anime)", Range(0, 1)) = 0
-        _PCSSShadowStrength ("影の濃さ|Shadow Darkness", Range(0, 1)) = 0.6
-        _PCSSShadowKeep ("影の中に残す明るさ (0で真っ黒)|Brightness Kept in Shadow (0 = black)", Range(0, 1)) = 0.3
-        _PCSSShadowColor ("影に足す色 (環境光の明るさに合わせる)|Shadow Fill Colour (scaled by ambient)", Color) = (0, 0, 0, 1)
-        _PCSSShadowColorStrength ("影に足す色の強さ|Fill Colour Strength", Range(0, 8)) = 2
-        _PCSSAutoColor ("ベースカラーから影の色を付ける|Shadow Colour from Base Colour", Range(0, 2)) = 0.5
-        [HDR] _PCSSBorderColor ("影の境界の色 (A=強さ)|Shadow Border Colour (A=strength)", Color) = (1, 0.35, 0.25, 0)
-        _PCSSBorderWidth ("境界の色の幅|Border Colour Width", Range(0.05, 1)) = 0.4
-        _PCSSShading ("陰影の濃さ (光の裏側を暗くする)|Shading Darkness (faces turned away)", Range(0, 1)) = 1
-        _PCSSShadingBorder ("陰影の境界 (右ほど影が広がる)|Shading Border (right = larger shadow)", Range(0, 1)) = 0.5
-        _PCSSShadingBlur ("陰影の境界のぼかし|Shading Border Blur", Range(0, 1)) = 0.5
-        _PCSSNormalStrength ("ノーマルマップの影響|Normal Map Influence", Range(0, 1)) = 1
-        _PCSSReceiveMask ("受け取りマスク (R, 黒=影なし)|Receive Mask (R, black = none)", 2D) = "white" {}
-        _PCSSDistanceFade ("遠くで薄く (m, 0=オフ)|Fade with Distance (m, 0 = off)", Range(0, 30)) = 0
-        [ToggleUI] _PCSSWorldLight ("影の向きをワールドの光から推測|Shadow Direction from the World's Light", Float) = 0
-        _PCSSWorldShadowStrength ("推測した光の落ち影の強さ|Shadow Strength (world's light)", Range(0, 1)) = 1
-        _PCSSWorldShadowLength ("推測した光の落ち影の長さ (m)|Shadow Length (world's light, m)", Range(0.05, 3)) = 0.8
-        _PCSSWorldShadowSoftness ("推測した光の落ち影のやわらかさ|Shadow Softness (world's light)", Range(0, 20)) = 4
 
         // ---------- Lighting ----------
         _LightMinLimit ("明るさ下限|Min Brightness", Range(0, 1)) = 0.05
@@ -785,7 +757,7 @@ Shader "MitToon/MitToon Outline Tessellation"
         _WorldAdapt ("ワールドの明るさに順応|World Brightness Adaptation", Range(0, 1)) = 0
         _WorldAdaptTarget ("目標の明るさ|Target Brightness", Range(0.05, 2)) = 0.8
         _WorldAdaptRange ("補正の上限 (倍)|Max Correction (x)", Range(1, 8)) = 3
-        [IntRange] _DebugView ("デバッグ表示|Debug View", Range(0, 12)) = 0
+        [IntRange] _DebugView ("デバッグ表示|Debug View", Range(0, 14)) = 0
         _VRParallax ("VR の目ごとの見え方 (リム / マットキャップ / 深度の影など)|VR Per-Eye Looks (rims, matcaps, depth shadows...)", Range(0, 1)) = 0
 
         // ---------- tessellation (used by the Tessellation shader variants only) ----------
@@ -1164,45 +1136,6 @@ Shader "MitToon/MitToon Outline Tessellation"
             ENDCG
         }
 
-        // the shadow light's soft shadow (MitToon ShadowLight): multiplies what is drawn, never adds light
-        Pass
-        {
-            Name "SHADOW_LIGHT"
-            Tags { "LightMode" = "ForwardAdd" }
-            Cull [_Cull]
-            ZWrite Off
-            ZTest LEqual
-            Blend DstColor Zero, Zero One
-            Offset [_OffsetFactor], [_OffsetUnits]
-
-            CGPROGRAM
-            #pragma target 5.0
-            #pragma vertex tessVert
-            #pragma hull tessHull
-            #pragma domain tessDom_vert
-            #pragma fragment fragShadowLight
-            #pragma multi_compile_fwdadd_fullshadows
-            #pragma skip_variants LIGHTMAP_ON DYNAMICLIGHTMAP_ON LIGHTMAP_SHADOW_MIXING SHADOWS_SHADOWMASK DIRLIGHTMAP_COMBINED LIGHTPROBE_SH POINT POINT_COOKIE DIRECTIONAL DIRECTIONAL_COOKIE SHADOWS_CUBE SHADOWS_SCREEN
-            #pragma multi_compile_instancing
-            #pragma shader_feature_local _ _ALPHATEST_ON _ALPHABLEND_ON _ALPHAPREMULTIPLY_ON
-            #pragma shader_feature_local _LUMI_LAYER
-            #pragma shader_feature_local _LUMI_NORMALMAP
-            #pragma shader_feature_local _LUMI_DETAIL
-            #pragma shader_feature_local _LUMI_PARALLAX
-            #pragma shader_feature_local _LUMI_COMPAT
-            #pragma shader_feature_local _LUMI_SHADE_LIL
-            #pragma shader_feature_local _LUMI_RIM_LIL
-            #pragma shader_feature_local _LUMI_URPSHADING
-            #pragma shader_feature_local _LUMI_DISSOLVE
-            #pragma shader_feature_local _LUMI_DISTFADE
-            #pragma shader_feature_local _LUMI_SPHERENORMAL
-            #pragma shader_feature_local _LUMI_GRADIENT
-            #pragma shader_feature_local _LUMI_FPSMODE
-            #define LUMI_SHADOW_LIGHT_PASS 1
-            #include "Include/MitToonPassBIRP.hlsl"
-            #include "Include/MitToonTessellation.hlsl"
-            ENDCG
-        }
 
         // drawn after the body so the stencil marks of this material are already there
         Pass

@@ -205,12 +205,7 @@ CBUFFER_START(UnityPerMaterial)
     float  _Outline2Width, _Outline2MainBlend, _Outline2EnableLighting, _Outline2ZBias, _Outline2Silhouette;
     float4 _Outline2Color;
     float  _RimEnvLight, _Rim2EnvLight, _Rim3EnvLight;
-    float  _UsePCSS, _PCSSLightSize, _PCSSMaxBlur, _PCSSSamples, _PCSSToon;
-    float  _PCSSWorldLight, _PCSSWorldShadowStrength, _PCSSWorldShadowLength, _PCSSWorldShadowSoftness;
-    float  _PCSSShadowStrength, _DstBlendAdd, _PCSSBorder;
-    float4 _PCSSShadowColor, _PCSSBorderColor, _PCSSReceiveMask_ST;
-    float  _PCSSBorderWidth, _PCSSShading, _PCSSNormalStrength, _PCSSDistanceFade, _PCSSShadowColorStrength, _PCSSAutoColor;
-    float  _PCSSShadingBlur, _PCSSMinBlur, _PCSSSearchScale, _PCSSReceiverBias, _PCSSShadingBorder, _PCSSJitter, _PCSSTexelFilter, _PCSSShadowKeep;
+    float  _DstBlendAdd;
     float4 _OutlineLitColor;
     float  _OutlineLitApplyTex, _OutlineLitScale, _OutlineLitOffset, _OutlineLitShadowReceive;
     // v1.3: richness
@@ -264,7 +259,6 @@ Texture2D _BumpMap, _Bump2Map, _Bump2Mask;
 Texture2D _DetailAlbedoMap, _DetailNormalMap, _DetailMask;
 Texture2D _ParallaxMap;
 Texture2D _MaskMap, _MetallicMap, _SmoothnessMap, _OcclusionMap;
-Texture2D _PCSSReceiveMask;
 Texture2D _ShadowColorTex, _Shadow2ndColorTex, _ShadowMaskTex, _ShadowRampTex, _Shadow3rdColorTex, _ShadowBorderMask, _ShadowBlurMask, _RimShadeMask, _MainColorAdjustMask;
 Texture2D _SSSMap, _BacklightMask;
 Texture2D _AnisoShiftMap, _AnisoMask;

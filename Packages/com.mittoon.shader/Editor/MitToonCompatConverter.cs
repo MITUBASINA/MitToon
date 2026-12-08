@@ -33,7 +33,6 @@ namespace MitToon.Editor
         {
             var sn = Take(m);
             var notes = IsFakeShadowSource(m.shader) ? ApplyFakeShadow(m, sn) : Apply(m, sn);
-            MitToonShadowLight.EnablePCSSWhereShadowLight(new[] { m });   // the avatar already has a shadow light: its shadow keeps working
             return notes;
         }
 

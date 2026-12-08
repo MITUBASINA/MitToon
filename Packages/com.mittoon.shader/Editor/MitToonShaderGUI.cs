@@ -526,7 +526,6 @@ namespace MitToon.Editor
 
             Category("影", "Shadows");
             DrawShadow();
-            DrawPCSS();
             DrawFace();
             DrawEyeGuard();
 
@@ -1080,11 +1079,11 @@ namespace MitToon.Editor
             Prop("_ReceiveCastShadow");
             if (When(!compat)) Props("_ReceiveShadowStrength", "_CastShadowSoftness", "_CastShadowOnly");
             if (compat && !Searching)
-                Info("lilToon 方式では、上の「1影で落ち影を受ける」「2影で落ち影を受ける」を上げると落ち影が出ます (lilToon と同じ)。接触影、SSAO、目の影除け、高品質な影もこの方式で使えます。",
-                     "In the lilToon model, raise \"1st / 2nd Receive Shadow\" above to show cast shadows (as in lilToon). Contact shadows, SSAO, the eye shadow guard and soft shadows (PCSS) work in this model too.", MessageType.None);
+                Info("lilToon 方式では、上の「1影で落ち影を受ける」「2影で落ち影を受ける」を上げると落ち影が出ます (lilToon と同じ)。接触影、SSAO、目の影除けもこの方式で使えます。",
+                     "In the lilToon model, raise \"1st / 2nd Receive Shadow\" above to show cast shadows (as in lilToon). Contact shadows, SSAO and the eye shadow guard work in this model too.", MessageType.None);
             if (F("_URPShading") > 0.5f && !Searching)
-                Info("URP 方式では影の色は使われず、落ち影は物理ベースで暗くなります (強さは「落ち影を受ける」)。「トゥーン度」を上げると 1影の境界とぼかしで陰影が段になります (0 で URP と同じ)。接触影、SSAO、目の影除け、高品質な影もこの方式で使えます。",
-                     "In the URP model the shadow colours and borders are not used; cast shadows darken physically (strength: Receive Shadow). Contact shadows, SSAO, the eye shadow guard and soft shadows (PCSS) work in this model too.", MessageType.None);
+                Info("URP 方式では影の色は使われず、落ち影は物理ベースで暗くなります (強さは「落ち影を受ける」)。「トゥーン度」を上げると 1影の境界とぼかしで陰影が段になります (0 で URP と同じ)。接触影、SSAO、目の影除けもこの方式で使えます。",
+                     "In the URP model the shadow colours and borders are not used; cast shadows darken physically (strength: Receive Shadow). Contact shadows, SSAO and the eye shadow guard work in this model too.", MessageType.None);
             Sub("AO / マスク", "AO / Masks");
             if (When(!compat)) Prop("_ShadowAOShift");
             if (When(compat))
@@ -1306,121 +1305,6 @@ namespace MitToon.Editor
         }
 
         // depth effects need _CameraDepthTexture: only rendered while a shadowed directional light exists (same as Poiyomi's DepthGet)
-        void DrawPCSS()
-        {
-            if (!collecting && !Searching)
-            {
-                var tm = me.targets.Cast<Material>().ToArray();
-                if (tm.Any(m => m.HasProperty("_UsePCSS") && m.GetFloat("_UsePCSS") < 0.5f && MitToonShadowLight.HasShadowLight(m)))
-                {
-                    Info("このアバターには影ライトがありますが、このマテリアルは「高品質な影」がオフなので影ライトの影が出ません。",
-                         "This avatar has a Shadow Light, but Soft Shadows is off in this material, so the Shadow Light casts no shadow here.", MessageType.Warning);
-                    if (GUILayout.Button(T("アバターの全マテリアルで高品質な影をオンにする", "Turn Soft Shadows on in all materials of the avatar")))
-                        MitToonShadowLight.EnablePCSSOnAvatars(tm);
-                }
-            }
-            if (!Module("pcss", "高品質な影 (PCSS)", "Soft Shadows (PCSS)", "_UsePCSS")) return;
-            if (!collecting && !Searching)
-            {
-                bool blocked = me.targets.Cast<Material>().Any(m => !ShadowLightBlend(m));
-                if (blocked)
-                    Info("半透明、または Alpha To Coverage のカットアウトでは影ライトの影は出ません (影付きスポットライトの柔らかい影は出ます)。",
-                         "Transparent materials and cutout with Alpha To Coverage show no Shadow Light shadow (soft shadows of shadowed spot lights still work).", MessageType.Warning);
-                if (GUILayout.Button(T("このマテリアルのアバターに影ライトを追加", "Add Shadow Light to avatars using this material")))
-                    MitToonShadowLight.AddForMaterials(me.targets.Cast<Material>().ToArray());
-            }
-            Sub("基本", "Basics");
-            Props("_PCSSShadowStrength", "_PCSSShading");
-            Sub("落ち影の形", "Cast Shadow Shape");
-            Props("_PCSSBorder", "_PCSSToon", "_PCSSLightSize", "_PCSSMinBlur", "_PCSSMaxBlur");
-            Sub("陰影 (光の裏側)", "Shading (faces turned away)");
-            Props("_PCSSShadingBorder", "_PCSSShadingBlur", "_PCSSNormalStrength");
-            Sub("影の色", "Shadow Colour");
-            Props("_PCSSShadowKeep", "_PCSSShadowColor", "_PCSSShadowColorStrength", "_PCSSAutoColor");
-            Sub("影の境界の色", "Shadow Border Colour");
-            Props("_PCSSBorderColor", "_PCSSBorderWidth");
-            Sub("品質", "Quality");
-            Props("_PCSSSamples", "_PCSSJitter", "_PCSSTexelFilter", "_PCSSSearchScale", "_PCSSReceiverBias");
-            Sub("範囲", "Range");
-            Tex("_PCSSReceiveMask");
-            Prop("_PCSSDistanceFade");
-            Sub("ワールドの光から推測", "From the World's Light");
-            if (!collecting && !Searching)
-                Info("影ライトはアバターに付いているので、ワールドの光の向きには動けません。オンにすると、ワールドの光 (ディレクショナルライト、ライトプローブ、反射プローブ、近くのポイントライト) の向きを毎フレーム推測し、その向きの陰影と落ち影 (深度テクスチャの光線) を出します。影ライトは落ち影だけを担当します。",
-                     "The shadow light is attached to the avatar, so it cannot turn to the world's light. When on, the direction of the world's light (directional light, light probes, reflection probe, nearby point lights) is estimated every frame and shading and a cast shadow (rays through the depth texture) follow it; the shadow light only adds its cast shadow.", MessageType.None);
-            Prop("_PCSSWorldLight");
-            if (When(F("_PCSSWorldLight") > 0.5))
-                Props("_PCSSWorldShadowStrength", "_PCSSWorldShadowLength", "_PCSSWorldShadowSoftness");
-            if (!collecting && !Searching) DrawShadowLightFollow();
-            EndModule();
-        }
-
-        // follow / placement of the shadow light (a scene object, not a material setting): read once per material selection
-        static int slFor;
-        static MitToonShadowLight.Follow slFollow;
-        static MitToonShadowLight.Aim slAim;
-        static float slDist = 2f, slAngle = 45f;
-        static bool slLock;
-        void DrawShadowLightFollow()
-        {
-            Sub("影ライトの追従と位置", "Shadow Light Follow & Position");
-            var mats = me.targets.Cast<Material>().ToArray();
-            int id = mats[0].GetInstanceID();
-            if (slFor != id)
-            {
-                slFor = id;
-                var l = MitToonShadowLight.LightsFor(mats).FirstOrDefault();
-                if (l != null) { slFollow = MitToonShadowLight.CurrentFollow(l); slAngle = l.spotAngle; slLock = MitToonShadowLight.CurrentLock(l); slDist = MitToonShadowLight.CurrentDistance(l); }
-            }
-            slFollow = (MitToonShadowLight.Follow)EditorGUILayout.Popup(T("追従先", "Follow"), (int)slFollow, JP ? MitToonShadowLight.FollowJP : MitToonShadowLight.FollowEN);
-            slAim = (MitToonShadowLight.Aim)EditorGUILayout.Popup(T("光の位置", "Light Position"), (int)slAim, JP ? MitToonShadowLight.AimJP : MitToonShadowLight.AimEN);
-            slDist = EditorGUILayout.Slider(T("頭からの距離 (m)", "Distance from Head (m)"), slDist, 0.4f, 5f);
-            slAngle = EditorGUILayout.Slider(new GUIContent(T("照らす範囲 (角度)", "Cone Angle"), T("狭く遠いほど影が細かくなります (影マップがアバターに集中する)。", "Narrower and farther gives finer shadows (the shadow map covers the avatar only).")), slAngle, 20f, 120f);
-            slLock = EditorGUILayout.Toggle(new GUIContent(T("回転を固定 (光の向きをワールドに固定)", "Lock Rotation (fixed light direction in the world)"),
-                T("位置は追従先に付いていき、光の向きはアバターを読み込んだ時の向きのまま変わりません。", "The light moves with the followed part, but keeps the direction it had when the avatar loaded.")), slLock);
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                if (GUILayout.Button(T("影ライトに適用", "Apply to Shadow Light")))
-                    MitToonShadowLight.PlaceForMaterials(mats, slFollow, slAim, slDist, slAngle, slLock);
-                if (GUILayout.Button(T("影ライトを選択", "Select Shadow Light")))
-                    MitToonShadowLight.SelectForMaterials(mats);
-            }
-
-            // shadow map settings of the light itself, applied at once
-            Sub("影ライトの影の設定 (ライト側)", "Shadow Light Shadow Map (on the light)");
-            if (slLights == null || slLightsFor != id || slLights.Any(x => x == null)) { slLightsFor = id; slLights = MitToonShadowLight.LightsFor(mats); }
-            if (slLights.Length == 0) { EditorGUILayout.LabelField(T("影ライトがありません", "No Shadow Light")); return; }
-            var l0 = slLights[0];
-            EditorGUI.BeginChangeCheck();
-            float bias = EditorGUILayout.Slider(new GUIContent(T("影のバイアス", "Shadow Bias"), T("小さいほど近い影 (前髪から顔など) が出ます。大きくすると影が消えます。", "Smaller shows close shadows (bangs on the face). Larger removes them.")), l0.shadowBias, 0f, 0.05f);
-            float nbias = EditorGUILayout.Slider(new GUIContent(T("ノーマルバイアス", "Normal Bias"), T("自己影のノイズが出る時に少し上げます。", "Raise a little when self shadows get noisy.")), l0.shadowNormalBias, 0f, 1f);
-            var res = (UnityEngine.Rendering.LightShadowResolution)EditorGUILayout.Popup(T("影の解像度 (品質設定)", "Shadow Resolution (quality)"), Mathf.Max(0, (int)l0.shadowResolution),
-                JP ? new[] { "低", "中", "高", "最高" } : new[] { "Low", "Medium", "High", "Very High" });
-            int[] customs = { 0, 1024, 2048, 4096, 8192 };
-            int ci = System.Array.IndexOf(customs, l0.shadowCustomResolution); if (ci < 0) ci = 0;
-            ci = EditorGUILayout.Popup(new GUIContent(T("影の解像度 (固定)", "Shadow Resolution (fixed)"), T("画面の大きさで解像度が変わらないよう固定します。大きいほど細かく、重くなります (VRAM: 2048=16MB、4096=64MB、8192=256MB)。", "Fixes the size so it does not change with the screen. Larger is finer and heavier (VRAM: 2048 = 16 MB, 4096 = 64 MB, 8192 = 256 MB).")), ci,
-                JP ? new[] { "自動 (品質設定)", "1024", "2048", "4096", "8192" } : new[] { "Auto (quality)", "1024", "2048", "4096", "8192" });
-            int custom = customs[ci];
-            float near = EditorGUILayout.Slider(new GUIContent(T("ニアプレーン", "Near Plane"), T("ライトのすぐ近くの物が影を落とさない距離です。", "Objects closer to the light than this cast no shadow.")), l0.shadowNearPlane, 0.05f, 1f);
-            float range = EditorGUILayout.Slider(T("ライトの届く距離 (m)", "Light Range (m)"), l0.range, 1f, 20f);
-            if (EditorGUI.EndChangeCheck())
-            {
-                Undo.RecordObjects(slLights, "MitToon Shadow Light Settings");
-                foreach (var x in slLights) { x.shadowBias = bias; x.shadowNormalBias = nbias; x.shadowResolution = res; x.shadowCustomResolution = custom; x.shadowNearPlane = near; x.range = range; EditorUtility.SetDirty(x); }
-            }
-        }
-        static Light[] slLights;
-        static int slLightsFor;
-
-        // the shadow light darkens through Blend One SrcAlpha in ForwardAdd: opaque, or cutout without Alpha To Coverage
-        public static bool ShadowLightBlend(Material m)
-        {
-            if (!m.HasProperty("_RenderMode")) return false;
-            int mode = Mathf.RoundToInt(m.GetFloat("_RenderMode"));
-            if (mode == 0) return true;
-            return mode == 1 && !(m.HasProperty("_AlphaToMask") && m.GetFloat("_AlphaToMask") > 0.5f);
-        }
-
         void DrawDepthLight()
         {
             if (!Module("depthlight", "深度ライト (このグループの効果をどのワールドでも使う)", "Depth Light (use this group in every world)")) return;
@@ -2092,8 +1976,8 @@ namespace MitToon.Editor
         {
             var p = P("_DebugView");
             if (p == null || !Show(p)) return;
-            var o = JP ? new[] { "オフ", "アルベド", "法線", "ライティング", "影", "AO", "深度の有効性", "曲率", "環境光 (SH / LV)", "ライトボリューム", "オフセットリムの深度判定 (赤=不一致 / 緑=リム / 青み=右目)", "コンタクトシャドウ: この目の計算 (白=影なし / 赤=深度が読めない)", "コンタクトシャドウ: 反対の目の計算 (白=影なし / 青=計算なし)" }
-                       : new[] { "Off", "Albedo", "Normal", "Lighting", "Shadow", "Ambient Occlusion", "Depth Validity", "Curvature", "Ambient (SH / LV)", "Light Volume", "Offset Rim Depth Check (red=mismatch / green=rim / blue=right eye)", "Contact Shadow: This Eye (white=none / red=no depth)", "Contact Shadow: Other Eye (white=none / blue=not computed)" };
+            var o = JP ? new[] { "オフ", "アルベド", "法線", "ライティング", "影", "AO", "深度の有効性", "曲率", "環境光 (SH / LV)", "ライトボリューム", "オフセットリムの深度判定 (赤=不一致 / 緑=リム / 青み=右目)", "コンタクトシャドウ: この目の計算 (白=影なし / 赤=深度が読めない)", "コンタクトシャドウ: 反対の目の計算 (白=影なし / 青=計算なし)", "カメラ判定1 (赤=VR両目描画 / 緑=深度あり / 青=深度が画面と同サイズ)", "カメラ判定2 (赤=VRChatカメラ / 緑=ミラー / 青=平行投影)" }
+                       : new[] { "Off", "Albedo", "Normal", "Lighting", "Shadow", "Ambient Occlusion", "Depth Validity", "Curvature", "Ambient (SH / LV)", "Light Volume", "Offset Rim Depth Check (red=mismatch / green=rim / blue=right eye)", "Contact Shadow: This Eye (white=none / red=no depth)", "Contact Shadow: Other Eye (white=none / blue=not computed)", "Camera Check 1 (red=VR stereo / green=depth / blue=depth matches screen)", "Camera Check 2 (red=VRChat camera / green=mirror / blue=orthographic)" };
             EditorGUI.BeginChangeCheck();
             int v = EditorGUILayout.Popup(Label(p), Mathf.RoundToInt(p.floatValue), o.Select(x => new GUIContent(x)).ToArray());
             if (EditorGUI.EndChangeCheck()) p.floatValue = v;
@@ -2415,13 +2299,6 @@ namespace MitToon.Editor
                     m.SetOverrideTag("RenderType", "");
                     if (reset) m.renderQueue = -1;
                     break;
-            }
-            // the shadow light multiplies what is drawn by the output alpha (plain lights write 1, so nothing changes)
-            if (ShadowLightBlend(m))
-            {
-                m.SetFloat("_DstBlendAdd", (float)BlendMode.SrcAlpha);
-                // the shadow light darkens by the blend factor: Max (lilToon's add pass, kept by the conversion) ignores it
-                if (m.HasProperty("_UsePCSS") && m.GetFloat("_UsePCSS") > 0.5f && m.HasProperty("_BlendOpAdd")) m.SetFloat("_BlendOpAdd", (float)BlendOp.Add);
             }
         }
 

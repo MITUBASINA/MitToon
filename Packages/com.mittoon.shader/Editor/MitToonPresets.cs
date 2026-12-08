@@ -286,7 +286,6 @@ namespace MitToon.Editor
         {
             foreach (var p in All) if (p.id == id) p.apply(m);
             MitToonShaderGUI.SyncKeywords(m);
-            MitToonShadowLight.EnablePCSSWhereShadowLight(new[] { m });   // keep the avatar's shadow light working
         }
     }
 }

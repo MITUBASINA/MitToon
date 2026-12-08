@@ -375,77 +375,6 @@ void LumiFXRead(float2 screenUV, float eyeDepth, float2 pixel)
 }
 #endif
 
-// shadow ray through the depth texture (the soft shadows module's world shadow): marches posWS + dir * t (t up to
-// maxDist, denser near the start) and returns how much of the light it blocks. A near miss within a cone of slope k
-// around the ray counts partly, so the edge of the shadow runs as a gradient instead of flipping per pixel.
-float LumiDepthMarch(float3 posWS, float3 dir, float maxDist, int steps, float thick, float jitter, float k)
-{
-    float soft = 0;
-    // screen position (homogeneous) along the ray: linear in t, so p(t) = c0 + cd * t gives the same as projecting
-    // posWS + dir * t at every step
-    float4 c0 = LumiComputeScreenPos(LumiWorldToClip(posWS));
-    float4 cd = LumiComputeScreenPos(LumiWorldToClip(posWS + dir)) - c0;
-    [loop] for (int i = 0; i < steps; i++)
-    {
-        float f = (i + jitter) / steps;
-        float t = maxDist * f * f;
-        float4 cp = c0 + cd * t;
-        float rd = cp.w;
-        float2 uv = cp.xy / cp.w;
-        float ew = 1.0;
-        if (any(uv < 0) || any(uv > 1) || rd < 0.01)
-        {
-            // the step is off screen. Close to the border the surface there is taken to go on out of view (the floor
-            // under a foot, a body leaving the bottom of the picture), trusted less the farther out the step is;
-            // farther out it is unknown
-            float2 uc = saturate(uv);
-            float od = length(uv - uc);
-            if (rd < 0.01 || od > 0.15) return soft;
-            ew = 1.0 - od / 0.15;
-            uv = uc;
-        }
-        float delta = rd - LumiSampleSceneEyeDepth(uv);
-        float th = thick + t * 0.15;
-        if (delta <= 0.003 && delta > -th)
-            soft = max(soft, (1.0 - saturate((0.003 - delta) / (k * t + 0.002))) * smoothstep(0.02, 0.06, t) * ew);
-        if (delta > 0.003 && delta < th) return ew;   // hit
-    }
-    return soft;
-}
-
-// shadow along the world's light (estimated per pixel from the real light / the probes / the scenery / point lights),
-// for the soft shadows (PCSS) module: the shadow light's shadow map is fixed to the avatar, this one turns with the
-// world. Rays through the depth texture inside the cone of the light's size. conf: how clearly the light has a direction
-static float3 lumiWorldL = float3(0, 1, 0);
-static float lumiWorldConf = 0;
-static float lumiWorldMain = 0;   // share of the real light in it
-float LumiWorldShadow(float3 posWS, float3 N, float eyeDepth, float2 pixel, float validity)
-{
-    float3 L = lumiWorldL;
-    float amount = validity * lumiWorldConf * _PCSSWorldShadowStrength;
-    // the part of the light that already casts a shadow of its own (shadow map along the real light) gets no second one
-    float covered = 0;
-#if defined(SHADOWS_SCREEN)
-    covered = step(0.5, _ReceiveCastShadow);
-#endif
-    amount *= 1.0 - lumiWorldMain * covered;
-    if (_PCSSDistanceFade > 0.01) amount *= saturate(2.0 - 2.0 * eyeDepth / _PCSSDistanceFade);
-    if (amount <= 0.001 || UNITY_MATRIX_P._m33 != 0.0 || dot(N, L) <= -0.1) return 1;
-    float3 t = normalize(cross(L, abs(L.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0)));
-    float3 b = cross(L, t);
-    float cone = tan(radians(_PCSSWorldShadowSoftness));
-    float noise = LumiSSNoise(pixel, posWS, _PCSSWorldShadowLength * max(cone, 0.05), 37);
-    float3 start = posWS + N * 0.01;
-    float vis = 0;
-    [unroll] for (int r = 0; r < 2; r++)
-    {
-        float sn, cs; sincos((r * 0.5 + noise) * 6.2831853, sn, cs);
-        float3 dir = normalize(L + (t * cs + b * sn) * (sqrt((r + 0.5) / 2.0) * cone));
-        vis += 1.0 - LumiDepthMarch(start, dir, _PCSSWorldShadowLength, 12, 0.2, frac(noise + r * 0.618034), max(cone, 0.03));
-    }
-    return lerp(1.0, vis * 0.5, amount);
-}
-
 
 // Depth aware poisson blur of the screen space directional shadow mask = soft shadows without the shadow map stair steps
 #if defined(LUMI_HAS_SCREEN_SHADOW)
@@ -554,12 +483,6 @@ float LumiContactShadowVR(float3 posWS, float3 N, float3 L, float eyeDepth, floa
     float r = LumiContactShadow(posWS, N, L, eyeDepth, pixel, validity, mask);
     lumiDbgCS = float2(r, -1);   // (debug view: this eye's own result, the other eye's; -1 = not computed)
     LUMI_SS_OTHER_EYE(r, validity, (lumiDbgCS.y = LumiContactShadow(posWS, N, L, lumiSSODepth, lumiSSOPixel, lumiSSOValid, mask)))
-    return r;
-}
-float LumiWorldShadowVR(float3 posWS, float3 N, float eyeDepth, float2 pixel, float validity)
-{
-    float r = LumiWorldShadow(posWS, N, eyeDepth, pixel, validity);
-    LUMI_SS_OTHER_EYE(r, validity, LumiWorldShadow(posWS, N, lumiSSODepth, lumiSSOPixel, lumiSSOValid))
     return r;
 }
 float LumiDepthTexShadowVR(float3 L, float2 screenUV, float eyeDepth, float validity)

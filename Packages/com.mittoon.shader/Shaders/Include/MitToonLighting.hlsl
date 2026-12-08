@@ -86,11 +86,10 @@ float3 LumiShadeNotBrighter(float3 c, float3 base)
 // Soft cast shadows: the received shadow is not pushed through the (sharp) toon border, which turned the sub texel
 // movement of a realtime shadow map into a hard edge jumping every frame. It is layered on top of the toon result as
 // its own gradient instead. g = lit amount of the cast shadow, k = blend weight against the old crisp result.
-static float lumiPCSSOn = 0;   // set by fragAdd when the PCSS soft shadow is used (it shapes its own edge)
 float LumiCastG(float shadow)
 {
-    float sEff = lerp(1, shadow, max(_ReceiveShadowStrength, lumiPCSSOn));   // PCSS ignores the plain receive strength
-    float w = lerp(0.02 + 0.48 * _CastShadowSoftness, 0.5, lumiPCSSOn);
+    float sEff = lerp(1, shadow, _ReceiveShadowStrength);
+    float w = 0.02 + 0.48 * _CastShadowSoftness;
     return smoothstep(0.5 - w, 0.5 + w, sEff);
 }
 float LumiCastK() { return saturate(_CastShadowSoftness * 4.0); }
@@ -691,13 +690,13 @@ float3 LumiShadeAdditional(LumiSurface s, LumiInputData d, LumiCtx c, LumiLight 
     NoL = lerp(NoL, 1.0, eyeG * _EyeGuardShade);
     light.shadowAttenuation = lerp(light.shadowAttenuation, 1.0, eyeG * _EyeGuardShadow);
     // point / spot shadow cube maps are coarse: their blocks would be cut out sharply by the toon border
-    light.shadowAttenuation = lerp(1.0, light.shadowAttenuation, max(_AddLightCastShadow, lumiPCSSOn));
+    light.shadowAttenuation = lerp(1.0, light.shadowAttenuation, _AddLightCastShadow);
 
     // toon: an additional light only adds light where it reaches. The far side gets nothing (no tinted shadow colour
     // multiplied by the light colour, which made hard coloured patches), and the border is soft.
     if (_LightMapMode > 2.5 && _LightMapMode < 3.5) NoL = 1;
     float x0 = LumiToonX0(s, NoL);
-    float x = x0 * lerp(1, light.shadowAttenuation, max(_ReceiveShadowStrength, lumiPCSSOn));
+    float x = x0 * lerp(1, light.shadowAttenuation, _ReceiveShadowStrength);
     float bw = max(max(_ShadowBlur, _AddLightSoftness * 0.5), fwidth(x) * _QToonAA);
     float bw0 = max(max(_ShadowBlur, _AddLightSoftness * 0.5), fwidth(x0) * _QToonAA);
     float tl = lerp(smoothstep(_ShadowBorder - bw, _ShadowBorder + bw, x),
@@ -955,18 +954,6 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
         c.toonDir = normalize(LumiRotateAxis(toCam, rightV, radians(_LightViewPitch * m)));
     }
     else c.toonDir = normalize(lerp(normalize(dir), ovr, _LightDirOverride.w));
-    {
-        // the world's light for shadows: the real light, else where the probes / scenery / point lights bring the most
-        // light from (never the camera relative default key: a shadow must not turn with the view)
-        float3 wh = gi.worldHint;
-        wh.y = lerp(wh.y, abs(wh.y), _LightDirKeepUp);
-        float3 wl = mainLight.direction * mainLum + wh;
-        float wlen = length(wl);
-        lumiWorldL = wlen > 1e-5 ? wl / wlen : float3(0, 1, 0);
-        // how clearly it has a direction: 1 under a lamp or the sun, 0 under an even overcast
-        lumiWorldConf = saturate(wlen / max(mainLum + LumiLuminance(gi.L0) * 0.5, 1e-4));
-        lumiWorldMain = wlen > 1e-5 ? saturate(mainLum / wlen) : 0;
-    }
     float3 shAvg = LumiKeepChroma(gi.L0, gi.chromaKeep);
     float3 shLit = LumiGIIrradiance(gi, c.toonDir * _SHSoftness);
     float3 shShade = LumiGIIrradiance(gi, -c.toonDir * _SHSoftness);
@@ -1032,10 +1019,7 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
     else
     {
         contact = LumiContactShadowVR(d.posWS, s.Ng, c.toonDir, d.eyeDepth, d.pixelPos, c.depthValidity, csMask);
-        // soft shadows module: shadow along the world's light (the shadow light cannot follow the world's light)
-        [branch] if (_UsePCSS > 0.5 && _PCSSWorldLight > 0.5) worldSh = LumiWorldShadowVR(d.posWS, s.Ng, d.eyeDepth, d.pixelPos, c.depthValidity);
-        float2 q = LumiQuadSmooth(float4(contact, worldSh, 0, 0), d.eyeDepth, d.pixelPos).xy;
-        contact = q.x; worldSh = q.y;
+        contact = LumiQuadSmooth(contact.xxxx, d.eyeDepth, d.pixelPos).x;
     }
     lumiFXOut.y = contact * worldSh;
 #if defined(LUMI_FX_WRITE)
@@ -1510,6 +1494,21 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
         // instancing, or the other eye does not see this point)
         else if (dv == 11) col = c.depthValidity < 0.5 ? float3(1, 0.15, 0.15) : lumiDbgCS.xxx;
         else if (dv == 12) col = lumiDbgCS.y < 0 ? float3(0.2, 0.35, 1) : lumiDbgCS.yyy;
+        // camera checks (to tell VRChat's menu avatar preview from the normal view). 13: red = stereo (VR eye) rendering,
+        // green = a depth texture is bound, blue = it has this camera's size. 14: red = VRChat camera, green = mirror,
+        // blue = orthographic
+        else if (dv == 13)
+        {
+            float2 ds = LumiDepthTexSize(), sp = _ScreenParams.xy;
+            bool same = abs(ds.y - sp.y) < 2.0 && (abs(ds.x - sp.x) < 2.0 || abs(ds.x - 2.0 * sp.x) < 2.0);
+        #if defined(USING_STEREO_MATRICES)
+            float st = 1;
+        #else
+            float st = 0;
+        #endif
+            col = float3(st, LumiDepthTextureAvailable() ? 1 : 0, same ? 1 : 0);
+        }
+        else if (dv == 14) col = float3(_VRChatCameraMode > 0.5 ? 1 : 0, _VRChatMirrorMode > 0.5 ? 1 : 0, UNITY_MATRIX_P._m33 != 0.0 ? 1 : 0);
         else col = LumiGIIrradiance(gi, s.N);
     }
     return float4(col, s.alpha);
