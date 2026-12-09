@@ -107,7 +107,7 @@ namespace MitToon.Editor
             ("_RimMode", 0), ("_RimLitSideOnly", 0), ("_Rim2LitSideOnly", 0), ("_Rim3LitSideOnly", 0),
             ("_UseRim2", 0), ("_UseRim3", 0), ("_UseEmission3", 0), ("_UseEmission4", 0), ("_UseFlipbook", 0), ("_UseEyeGuard", 0),
             ("_EmissionRainbow", 0), ("_Emission2Rainbow", 0), ("_WobbleStrength", 0), ("_PerspectiveRemoval", 0), ("_Outline2Width", 0),
-            ("_BackfaceMainBlend", 0), ("_DebugView", 0),
+            ("_BackfaceMainBlend", 0), ("_DebugView", 0), ("_FurWind", 0), ("_FurLightWrap", 0),
             ("_ShadowCasterBias", 0), ("_ShadowCasterBiasView", 0), ("_ShadowCasterNormalBias", 0), ("_QMipBias", 0), ("_QNormalFadeDist", 0),
         };
         // feature switches that come from the source; every other MitToon feature switch is turned off
@@ -129,7 +129,8 @@ namespace MitToon.Editor
             if (mode == 0 && tm == 1) mode = 1;
             if (mode == 0 && tm == 2) mode = 2;
             if (tm >= 3) notes.Add("屈折 / ファー / 宝石の描画は通常の描画として変換しました");
-            var target = Shader.Find(MitToonShaderGUI.ShaderNameFor(outline, MitToonShaderGUI.IsTwoPassMode(mode), tess));
+            bool fur = n.Contains("Fur");   // lilToon's fur: MitToon Fur builds it the same way, its settings carry over by name
+            var target = Shader.Find(fur ? MitToonShaderGUI.FurShader : MitToonShaderGUI.ShaderNameFor(outline, MitToonShaderGUI.IsTwoPassMode(mode), tess));
             if (target == null) { notes.Add("MitToon シェーダーが見つかりません"); return notes; }
             m.SetFloat("_StencilSplit", 1);   // lilToon has its own outline / pre pass stencil, nothing to migrate
             m.shader = target;
@@ -162,6 +163,11 @@ namespace MitToon.Editor
 
             // ---- translated settings
             V(m, "_CompatAOShift", sn, "_ShadowAOShift");
+            if (fur)
+            {
+                S(m, "_FurRenderMode", n.Contains("Cutout") ? 1 : n.Contains("TwoPass") ? 2 : 0);
+                if (n.Contains("FurOnly")) notes.Add("毛だけのシェーダーは、素体も描く MitToon Fur に変換しました");
+            }
             // settings that share an existing MitToon slider
             if (!sn.On("_UseShadow")) S(m, "_ShadowStrength", 0);
             S(m, "_QToonAA", sn.F("_AAStrength", 1));

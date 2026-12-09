@@ -378,6 +378,7 @@ Shader "MitToon/MitToon Fur"
         _RimNormalStrength ("ノーマルマップ強度|Normal Map Strength", Range(0, 1)) = 1
         _RimEnableLighting ("ライトの色を反映|Apply Lighting", Range(0, 1)) = 1
         _RimEnvLight ("環境光の向きを反映|Follow Ambient Direction", Range(0, 1)) = 1
+        _RimOtherLights ("ほかのライトも拾う (点光源 / ポイントライトボリューム)|Other Lights (point lights / point light volumes)", Range(0, 1)) = 1
         _RimBackfaceMask ("裏面で消す|Backface Mask", Range(0, 1)) = 1
         [Enum(Fresnel,0,Screen Space Depth,1)] _RimMode ("リムの方式|Rim Mode", Float) = 0
         _RimDepthWidth ("深度リムの幅 (cm)|Depth Rim Width (cm)", Range(0, 3)) = 0.4
@@ -403,6 +404,7 @@ Shader "MitToon/MitToon Fur"
         _Rim2NormalStrength ("ノーマルマップ強度|Normal Map Strength", Range(0, 1)) = 1
         _Rim2EnableLighting ("ライトの色を反映|Apply Lighting", Range(0, 1)) = 1
         _Rim2EnvLight ("環境光の向きを反映|Follow Ambient Direction", Range(0, 1)) = 1
+        _Rim2OtherLights ("ほかのライトも拾う (点光源 / ポイントライトボリューム)|Other Lights (point lights / point light volumes)", Range(0, 1)) = 1
         _Rim2BackfaceMask ("裏面で消す|Backface Mask", Range(0, 1)) = 1
         [Enum(Add,0,Screen,1,Multiply,2,Replace,3)] _Rim2BlendMode ("合成モード|Blend Mode", Float) = 0
         _Rim2LitSideOnly ("光の当たる側にだけ出す|Lit Side Only", Range(0, 1)) = 0
@@ -425,6 +427,7 @@ Shader "MitToon/MitToon Fur"
         _Rim3NormalStrength ("ノーマルマップ強度|Normal Map Strength", Range(0, 1)) = 1
         _Rim3EnableLighting ("ライトの色を反映|Apply Lighting", Range(0, 1)) = 1
         _Rim3EnvLight ("環境光の向きを反映|Follow Ambient Direction", Range(0, 1)) = 1
+        _Rim3OtherLights ("ほかのライトも拾う (点光源 / ポイントライトボリューム)|Other Lights (point lights / point light volumes)", Range(0, 1)) = 1
         _Rim3BackfaceMask ("裏面で消す|Backface Mask", Range(0, 1)) = 1
         [Enum(Add,0,Screen,1,Multiply,2,Replace,3)] _Rim3BlendMode ("合成モード|Blend Mode", Float) = 0
         _Rim3LitSideOnly ("光の当たる側にだけ出す|Lit Side Only", Range(0, 1)) = 0
@@ -605,22 +608,44 @@ Shader "MitToon/MitToon Fur"
         _RefractColor ("屈折の色 (A=メインカラーの乗算)|Refraction Tint (A = multiply main)", Color) = (1, 1, 1, 1)
         _RefractThickness ("厚み (cm, Gem の画面屈折)|Thickness (cm, Gem screen refraction)", Range(0, 20)) = 3
         _RefractFacet ("カット面 (宝石のファセット)|Cut Facets (gem)", Range(0, 1)) = 0
+        _GemEnvContrast ("景色のコントラスト|Scenery Contrast", Range(0.5, 4)) = 1
+        _GemEnvColor ("景色の色|Scenery Colour", Color) = (1, 1, 1, 1)
+        _GemInnerReflect ("内部反射|Inner Reflection", Range(0, 2)) = 0
+        _GemAbsorb ("色の深さ (厚いところほど濃く)|Colour Depth (deeper where thick)", Range(0, 4)) = 0
+        _GemAbsorbColor ("吸収の色 (メインカラーに乗算)|Absorption Colour (x main colour)", Color) = (1, 1, 1, 1)
+        _GemSparkle ("きらめき|Sparkle", Range(0, 8)) = 0
+        [HDR] _GemParticleColor ("きらめきの色|Sparkle Colour", Color) = (1, 1, 1, 1)
+        _GemSparkleAmount ("きらめきの量|Sparkle Amount", Range(0, 1)) = 0.5
+        _GemParticleLoop ("きらめきの細かさ|Sparkle Density", Range(1, 32)) = 8
+        _GemSparkleSpeed ("きらめきの速さ|Sparkle Speed", Range(0, 4)) = 0
 
         [Header(Fur)]
-        _FurLength ("毛の長さ (cm)|Fur Length (cm)", Range(0, 10)) = 1.5
-        [IntRange] _FurLayers ("層の数|Layers", Range(2, 16)) = 10
-        _FurDensity ("毛の密度|Density", Range(10, 1000)) = 250
-        _FurThickness ("毛の太さ|Strand Thickness", Range(0.1, 1)) = 0.7
-        _FurRandom ("ばらつき|Randomness", Range(0, 1)) = 0.6
-        _FurMask ("長さマスク (R)|Length Mask (R)", 2D) = "white" {}
+        [Enum(Transparent,0,Cutout,1,Two Pass,2)] _FurRenderMode ("描き方|Render Mode", Float) = 1
+        _FurNoiseMask ("ノイズ|Noise", 2D) = "white" {}
+        [NoScaleOffset] _FurMask ("マスク|Mask", 2D) = "white" {}
+        [NoScaleOffset] _FurLengthMask ("長さマスク|Length Mask", 2D) = "white" {}
+        [NoScaleOffset][Normal] _FurVectorTex ("向きマップ (ノーマル)|Vector Map (normal)", 2D) = "bump" {}
+        _FurVectorScale ("向きマップの強さ|Vector Map Scale", Range(-10, 10)) = 1
+        _FurVector ("向きと長さ (m)|Direction and Length (m)", Vector) = (0, 0, 1, 0.02)
+        [ToggleUI] _VertexColor2FurVector ("頂点カラーを向きに使う|Vertex Color to Direction", Float) = 0
+        _FurGravity ("重力|Gravity", Range(0, 1)) = 0.25
+        _FurRandomize ("ランダム化|Randomize", Range(0, 1)) = 0
+        _FurAO ("AO", Range(0, 1)) = 0
+        [IntRange] _FurLayerNum ("層の数|Layers", Range(1, 3)) = 2
+        _FurRootOffset ("根元の太さ|Root Width", Range(-1, 0)) = 0
+        _FurCutoutLength ("芯の長さ (2 パス)|Core Length (Two Pass)", Range(0, 1)) = 0.8
+        _FurRimColor ("リムの色|Rim Color", Color) = (0, 0, 0, 1)
+        [PowerSlider(3.0)] _FurRimFresnelPower ("リムのフレネル|Rim Fresnel Power", Range(0.01, 50)) = 3
+        _FurRimAntiLight ("明るい所でリムを抑える|Rim Anti Light", Range(0, 1)) = 0.5
         _FurColor ("根元の色|Root Color", Color) = (1, 1, 1, 1)
         _FurTipColor ("毛先の色|Tip Color", Color) = (1, 1, 1, 1)
-        _FurRootDark ("根元の暗さ|Root Darkness", Range(0, 1)) = 0.5
         _FurLightWrap ("光の回り込み|Light Wrap", Range(0, 1)) = 0.5
-        _FurRim ("毛先のリム|Tip Rim", Range(0, 2)) = 0.4
-        _FurGravity ("重力 (垂れ)|Gravity", Range(0, 2)) = 0.3
         _FurWind ("風の揺れ|Wind", Range(0, 1)) = 0.1
         _FurLodDistance ("毛を描く距離 (m)|Fur Draw Distance (m)", Range(1, 50)) = 10
+        [Enum(UnityEngine.Rendering.CullMode)] _FurCull ("毛のカリング|Fur Cull", Float) = 0
+        [HideInInspector] _FurSrcBlend ("Fur Src Blend", Float) = 1
+        [HideInInspector] _FurDstBlend ("Fur Dst Blend", Float) = 0
+        [HideInInspector] _FurZWrite ("Fur ZWrite", Float) = 1
         // ---- Vertex wobble
         _WobbleStrength ("揺れの大きさ (cm)|Wobble Amount (cm)", Range(0, 10)) = 0
         _WobbleDir ("揺れる向き (ワールド)|Wobble Direction (world)", Vector) = (1, 0, 0.3, 0)
@@ -1031,23 +1056,59 @@ Shader "MitToon/MitToon Fur"
             ENDCG
         }
 
-        // fur shells: layers over the base surface from a geometry shader, cut into strands (MitToonFur.hlsl)
+        // fur, lilToon's method (MitToonFur.hlsl): fins from the root to the tip, cut into strands by a noise texture.
+        // FUR_PRE: the shorter cutout core of the two pass mode (emits nothing in the other modes)
         Pass
         {
-            Name "FUR"
+            Name "FUR_PRE"
             Tags { "LightMode" = "ForwardBase" }
-            Cull Back
+            Cull [_FurCull]
             ZWrite On
 
             CGPROGRAM
             #pragma target 4.5
             #pragma vertex vertFur
             #pragma geometry geomFur
+            #pragma shader_feature_local _LUMI_FUR_L3
             #pragma fragment fragFur
             #pragma multi_compile_fwdbase nolightmap nodynlightmap nodirlightmap
             #pragma skip_variants LIGHTMAP_ON DYNAMICLIGHTMAP_ON LIGHTMAP_SHADOW_MIXING SHADOWS_SHADOWMASK DIRLIGHTMAP_COMBINED LIGHTPROBE_SH VERTEXLIGHT_ON
             #pragma multi_compile_instancing
             #pragma shader_feature_local _LUMI_TONEMAP
+            #pragma shader_feature_local _LUMI_LIGHTVOLUMES
+            #pragma shader_feature_local _LUMI_LV_LITE
+            #pragma shader_feature_local _LUMI_DISSOLVE
+            #pragma shader_feature_local _LUMI_DISTFADE
+            #pragma multi_compile_vertex _ FOG_LINEAR FOG_EXP FOG_EXP2
+            #define LUMI_FUR_PRE 1
+            #include "Include/MitToonPassBIRP.hlsl"
+            #include "Include/MitToonFur.hlsl"
+            ENDCG
+        }
+
+        Pass
+        {
+            Name "FUR"
+            Tags { "LightMode" = "ForwardBase" }
+            Cull [_FurCull]
+            ZWrite [_FurZWrite]
+            Blend [_FurSrcBlend] [_FurDstBlend], One OneMinusSrcAlpha
+
+            CGPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertFur
+            #pragma geometry geomFur
+            #pragma shader_feature_local _LUMI_FUR_L3
+            #pragma fragment fragFur
+            #pragma multi_compile_fwdbase nolightmap nodynlightmap nodirlightmap
+            #pragma skip_variants LIGHTMAP_ON DYNAMICLIGHTMAP_ON LIGHTMAP_SHADOW_MIXING SHADOWS_SHADOWMASK DIRLIGHTMAP_COMBINED LIGHTPROBE_SH VERTEXLIGHT_ON
+            #pragma multi_compile_instancing
+            #pragma shader_feature_local _LUMI_TONEMAP
+            #pragma shader_feature_local _LUMI_LIGHTVOLUMES
+            #pragma shader_feature_local _LUMI_LV_LITE
+            #pragma shader_feature_local _LUMI_DISSOLVE
+            #pragma shader_feature_local _LUMI_DISTFADE
+            #pragma multi_compile_vertex _ FOG_LINEAR FOG_EXP FOG_EXP2
             #include "Include/MitToonPassBIRP.hlsl"
             #include "Include/MitToonFur.hlsl"
             ENDCG
@@ -1082,6 +1143,7 @@ Shader "MitToon/MitToon Fur"
             #pragma shader_feature_local _LUMI_FACESDF
             #pragma shader_feature_local _LUMI_COMPAT
             #pragma shader_feature_local _LUMI_SHADE_LIL
+            #pragma shader_feature_local _LUMI_RIM
             #pragma shader_feature_local _LUMI_RIM_LIL
             #pragma shader_feature_local _LUMI_HDRPSHADING
             #pragma shader_feature_local _LUMI_BACKLIGHT
@@ -1100,6 +1162,34 @@ Shader "MitToon/MitToon Fur"
 
         // MitToon's own shadow light (MitToon KageLight, told apart by its colour signature): its soft shadow multiplies
         // what is drawn and never adds light
+        // point / spot lights on the fur
+        Pass
+        {
+            Name "FUR_DELTA"
+            Tags { "LightMode" = "ForwardAdd" }
+            Cull [_FurCull]
+            ZWrite Off
+            Blend One One, Zero One
+            BlendOp [_BlendOpAdd], Add
+
+            CGPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertFur
+            #pragma geometry geomFur
+            #pragma shader_feature_local _LUMI_FUR_L3
+            #pragma fragment fragFurAdd
+            #pragma multi_compile_fwdadd
+            #pragma skip_variants LIGHTMAP_ON DYNAMICLIGHTMAP_ON LIGHTMAP_SHADOW_MIXING SHADOWS_SHADOWMASK DIRLIGHTMAP_COMBINED LIGHTPROBE_SH
+            #pragma multi_compile_instancing
+            #pragma shader_feature_local _LUMI_TONEMAP
+            #pragma shader_feature_local _LUMI_DISSOLVE
+            #pragma shader_feature_local _LUMI_DISTFADE
+            #pragma multi_compile_vertex _ FOG_LINEAR FOG_EXP FOG_EXP2
+            #include "Include/MitToonPassBIRP.hlsl"
+            #include "Include/MitToonFur.hlsl"
+            ENDCG
+        }
+
         Pass
         {
             Name "MITTOON_KAGE"

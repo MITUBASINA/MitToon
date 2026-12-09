@@ -15,6 +15,7 @@ as required by their licenses.
   - SH の明側 / 暗側を使った明暗色、明るさの上限 / 下限、単色化、Unlit 化 / lit and shade colour from SH, light limits, monochrome, unlit blend
   - 裏面の色、UV タイルでの非表示、ディゾルブ、距離フェード / backface colour, UV tile discard, dissolve, distance fade
   - lilToon モード: 3 段階の影、AO / ぼかしマスク、リムと影側リム、リムシェード、逆光、マットキャップの UV、色調補正、頂点ライトの減衰、マテリアル変換時のプロパティ対応 / lilToon mode: 3 step shadows, AO / blur masks, rim and shadow side rim, rim shade, backlight, matcap UV, tone correction, vertex light falloff, property mapping on conversion
+  - ファー (MitToon Fur): 三角形ごとのフィンの生成、毛の向き / 重力 / ランダム化、ノイズによる毛の切り抜き、AO、リム、半透明 / カットアウト / 2 パスの描き方 / fur (MitToon Fur): fins per triangle, fur direction / gravity / randomize, noise cut strands, AO, rim, transparent / cutout / two pass drawing
 - Poiyomi Toon Shader (GitHub で公開されている無料版 / the free version published on GitHub)
   - 追加ライトの明るさ上限、影側への透過、単色化、ディレクショナルの無視 / additional light limit, passthrough, monochrome, ignore directional
   - ミラー / カメラでの表示切替、フリップブック、頂点の揺れ / mirror and camera visibility, flipbook, vertex wobble

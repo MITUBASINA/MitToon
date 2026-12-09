@@ -350,12 +350,15 @@ float2 LumiRefrUV(float3 N, float3 V, float ior, float2 screenUV, float eyeDepth
 #endif
     return uv;
 }
-// the scene behind the surface, bent (per colour channel with dispersion), optionally blurred (frosted)
+// cut facets: the flat triangle normal (each face bends the view its own way, like a cut gem)
+float3 LumiGemNormal(float3 N, float3 V)
+{
+    float3 fn = lumiGeoNSet ? (dot(lumiGeoN, V) < 0 ? -lumiGeoN : lumiGeoN) : N;
+    return normalize(lerp(N, fn, _RefractFacet));
+}
+// the scene behind the surface (N: LumiGemNormal), bent (per colour channel with dispersion), optionally blurred (frosted)
 float3 LumiGrabRefraction(float3 N, float3 V, float2 screenUV, float eyeDepth)
 {
-    // cut facets: the flat triangle normal (each face bends the view its own way, like a cut gem)
-    float3 fn = lumiGeoNSet ? (dot(lumiGeoN, V) < 0 ? -lumiGeoN : lumiGeoN) : N;
-    N = normalize(lerp(N, fn, _RefractFacet));
     float thick = _RefractThickness * 0.01 * lumiAvatarScale;
     float2 uvG = LumiRefrUV(N, V, _RefractIOR, screenUV, eyeDepth, thick);
     float3 c;
@@ -379,6 +382,24 @@ float3 LumiGrabRefraction(float3 N, float3 V, float2 screenUV, float eyeDepth)
         c = sum / 9.0;
     }
     return c;
+}
+// scenery seen in the gem: contrast (lilToon's gem contrast: steeper and greyer as it rises) and colour
+float3 LumiGemScenery(float3 c)
+{
+    [branch] if (abs(_GemEnvContrast - 1.0) > 0.001)
+    {
+        c = pow(saturate(c), _GemEnvContrast) * _GemEnvContrast;
+        c = lerp(dot(c, 1.0 / 3.0).xxx, c, saturate(1.0 / _GemEnvContrast));
+    }
+    return c * _GemEnvColor.rgb;
+}
+// sparkle: lilToon's gem particles, the facet normal against the head's view (and two turns of it) cut into bands;
+// where all three bands are lit a speck flashes. The head's view keeps both eyes on the same specks
+float LumiGemSparkle(float3 N, float3 hV)
+{
+    float3 nv = abs(float3(dot(N, hV), dot(N, hV.yzx), dot(N, hV.zxy))) * _GemParticleLoop + _Time.y * _GemSparkleSpeed;
+    float3 p = step(1.0 - _GemSparkleAmount, frac(nv));
+    return p.x * p.y * p.z;
 }
 #endif
 

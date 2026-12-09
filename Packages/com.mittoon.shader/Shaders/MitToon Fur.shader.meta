@@ -2,7 +2,8 @@ fileFormatVersion: 2
 guid: 6f2e202bd81eb044798550fdb00afca2
 ShaderImporter:
   externalObjects: {}
-  defaultTextures: []
+  defaultTextures:
+  - _FurNoiseMask: {fileID: 2800000, guid: 2792ce5075124fc8896a6aad8ecd9e7c, type: 3}
   nonModifiableTextures: []
   userData: 
   assetBundleName: 

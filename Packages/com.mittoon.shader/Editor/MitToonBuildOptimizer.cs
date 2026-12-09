@@ -81,7 +81,7 @@ namespace MitToon.Editor
 
             // a pass can only be left out when the value that switches it on is never animated
             var animProps = AnimatedProperties(deps.OfType<AnimationClip>());
-            bool simplify = SkipIdlePasses && !animProps.Contains("_OutlineWidth") && !animProps.Contains("_Outline2Width") && !animProps.Contains("_FurLength");
+            bool simplify = SkipIdlePasses && !animProps.Contains("_OutlineWidth") && !animProps.Contains("_Outline2Width") && !animProps.Contains("_FurVector");
             if (StripUnused || simplify || MergeSame)
             {
                 var done = new Dictionary<Material, Material>();
@@ -140,8 +140,8 @@ namespace MitToon.Editor
             bool fur = name == MitToonShaderGUI.FurShader;
             if (fur)
             {
-                if (src.GetFloat("_FurLength") > 0) return null;
-                target = MitToonShaderGUI.BaseShaderName;   // Fur is MitToon (1 pass, no tessellation) + the fur shells
+                if (src.GetVector("_FurVector").w > 0) return null;
+                target = MitToonShaderGUI.BaseShaderName;   // Fur is MitToon (1 pass, no tessellation) + the fur fins
             }
             else if (Array.IndexOf(MitToonShaderGUI.AllShaderNames, name) >= 0)
             {
@@ -155,6 +155,9 @@ namespace MitToon.Editor
             if (ts == null) return null;
             var m = new Material(src) { name = src.name };
             int q = src.renderQueue;
+            // transparent fur had lifted the queue: without the fur, back to the base mode's own
+            int baseMode = src.HasProperty("_RenderMode") ? Mathf.RoundToInt(src.GetFloat("_RenderMode")) : 0;
+            if (fur && baseMode <= 1 && q == (int)UnityEngine.Rendering.RenderQueue.Transparent) q = baseMode == 1 ? (int)UnityEngine.Rendering.RenderQueue.AlphaTest : -1;
             m.shader = ts;
             m.renderQueue = q;
             if (fur && m.HasProperty("_NoiseBlur")) m.SetFloat("_NoiseBlur", 0);   // Fur has no clean blur: keep it off on MitToon too

@@ -1716,7 +1716,7 @@ namespace MitToon.Editor
                     if (When(!compat)) Prop("_RimDirNarrow");
                     if (When(compat)) Prop("_RimDirRange");
                     Props("_RimShadowMask", "_RimMainStrength", "_RimNormalStrength", "_RimEnableLighting", "_RimBackfaceMask");
-                    if (When(!compat)) Prop("_RimEnvLight");
+                    if (When(!compat)) Props("_RimEnvLight", "_RimOtherLights");
                     if (When(compat))
                     {
                         Sub("影側のリム", "Shadow Side Rim");
@@ -1739,7 +1739,7 @@ namespace MitToon.Editor
                         Props(r + "Border", r + "Blur", r + "FresnelPower", r + "LightDir");
                         if (When(!compat)) Prop(r + "DirNarrow");
                         Props(r + "ShadowMask", r + "MainStrength", r + "NormalStrength", r + "EnableLighting", r + "BackfaceMask");
-                        if (When(!compat)) Prop(r + "EnvLight");
+                        if (When(!compat)) Props(r + "EnvLight", r + "OtherLights");
                         RimEmission(r, compat);
                         EndModule();
                     }
@@ -1957,6 +1957,7 @@ namespace MitToon.Editor
                 m.shader = sh;
                 m.renderQueue = q;
                 if (name == GemShader && m.HasProperty("_RefractStrength") && m.GetFloat("_RefractStrength") < 0.001f) m.SetFloat("_RefractStrength", 1);
+                if (name == FurShader) EnsureFurNoise(m);
                 SyncKeywords(m);
                 EditorUtility.SetDirty(m);
             }
@@ -1969,9 +1970,14 @@ namespace MitToon.Editor
             var rmats = me.targets.Cast<Material>().ToArray();
             if (rmats.All(IsGem))
             {
-                Props("_RefractThickness", "_RefractFacet");
-                Info("MitToon Gem: 後ろの景色を画面から取り込み、実際に曲げて透かします (GrabPass 1 回)。厚みで曲がる量、カット面で宝石の面ごとの屈折、ぼかしですりガラスになります。",
-                     "MitToon Gem: grabs the scene behind and bends it through the surface (one GrabPass). Thickness sets the bend, Cut Facets bends per face like a cut gem, Blur makes frosted glass.", MessageType.None);
+                Props("_RefractThickness", "_RefractFacet", "_GemEnvContrast", "_GemEnvColor", "_GemAbsorb");
+                if (When(rmats.Any(m => m.GetFloat("_GemAbsorb") > 0.001f))) Props("_GemAbsorbColor");
+                Props("_GemInnerReflect", "_GemSparkle");
+                if (When(rmats.Any(m => m.GetFloat("_GemSparkle") > 0.001f))) Props("_GemParticleColor", "_GemSparkleAmount", "_GemParticleLoop", "_GemSparkleSpeed");
+                Info("MitToon Gem: 後ろの景色を画面から取り込み、実際に曲げて透かします (GrabPass 1 回)。厚みで曲がる量、カット面で宝石の面ごとの屈折、ぼかしですりガラスになります。" +
+                     "色の深さは縁ほど色が濃くなり、内部反射は奥で反射した周りの景色 (反射プローブ) を足します。きらめきは見る角度で面ごとに光ります。",
+                     "MitToon Gem: grabs the scene behind and bends it through the surface (one GrabPass). Thickness sets the bend, Cut Facets bends per face like a cut gem, Blur makes frosted glass. " +
+                     "Colour Depth deepens the colour toward the edges, Inner Reflection adds the surroundings (reflection probe) reflected inside, Sparkle flashes facets as the view turns.", MessageType.None);
                 if (GUILayout.Button(T("通常の MitToon に戻す", "Back to MitToon")))
                     SwitchShader(rmats, "MitToon/MitToon");
             }
@@ -1992,11 +1998,20 @@ namespace MitToon.Editor
             var fmats = me.targets.Cast<Material>().ToArray();
             if (fmats.All(IsFur))
             {
-                Props("_FurLength", "_FurLayers", "_FurDensity", "_FurThickness", "_FurRandom");
+                EditorGUI.BeginChangeCheck();
+                Prop("_FurRenderMode");
+                if (EditorGUI.EndChangeCheck()) foreach (var m in fmats) { ApplyFurMode(m, true); EditorUtility.SetDirty(m); }
+                Tex("_FurNoiseMask");
                 Tex("_FurMask");
-                Props("_FurColor", "_FurTipColor", "_FurRootDark", "_FurLightWrap", "_FurRim", "_FurGravity", "_FurWind", "_FurLodDistance");
-                Info("MitToon Fur: 表面の上に毛の層を重ね、1 本ずつの毛を切り抜きます (テクスチャ不要)。密度は UV 1 マスあたりの本数、長さマスクの黒い所は毛なし。描く距離より遠いと毛を省き、近いほど層を増やします。",
-                     "MitToon Fur: stacks shell layers over the surface and cuts single strands (no texture needed). Density is strands per UV tile, black in the length mask means no fur. Beyond the draw distance the fur is skipped; layers grow as you get closer.", MessageType.None);
+                Tex("_FurLengthMask");
+                Tex("_FurVectorTex", "_FurVectorScale");
+                FurVector();
+                Props("_VertexColor2FurVector", "_FurGravity", "_FurRandomize", "_FurAO", "_FurLayerNum", "_FurRootOffset");
+                if (When(Mathf.RoundToInt(F("_FurRenderMode")) == 2)) Prop("_FurCutoutLength");
+                Props("_FurRimColor", "_FurRimFresnelPower", "_FurRimAntiLight");
+                Props("_FurColor", "_FurTipColor", "_FurLightWrap", "_FurWind", "_FurLodDistance", "_FurCull");
+                Info("MitToon Fur: lilToon と同じ方式で、三角形ごとに根元から毛先へ板 (フィン) を立て、ノイズで毛を切り抜きます。毛の細かさはノイズのタイリング、向きは接空間 (Z = 法線)。半透明と 2 パスは描画キューが Transparent になり、素体では SSAO などの深度を使う効果と影の受けが効きません。描く距離より遠いと毛を省きます。",
+                     "MitToon Fur: like lilToon, fins stand from the root to the tip across every triangle and a noise cuts them into strands. Fineness = the noise tiling, direction in tangent space (Z = normal). Transparent and two pass draw in the Transparent queue: depth based effects (SSAO etc.) and received shadows do not work on the base there. Beyond the draw distance the fur is skipped.", MessageType.None);
                 if (GUILayout.Button(T("通常の MitToon に戻す", "Back to MitToon")))
                     SwitchShader(fmats, "MitToon/MitToon");
             }
@@ -2004,6 +2019,53 @@ namespace MitToon.Editor
                 T("ぬいぐるみ / けもみみ / しっぽ / ファー小物向け。層の数だけ描くので、使う所のマテリアルだけにしてください。", "For plush / animal ears / tails / fur trims. Draws once per layer: use it only on the materials that need it."))))
                 SwitchShader(fmats, FurShader);
             EndModule();
+        }
+
+        // _FurVector: direction (tangent space, z = along the normal) and length (w, m) on two rows, like lilToon
+        void FurVector()
+        {
+            var p = P("_FurVector");
+            if (p == null) return;
+            if (collecting) { Register("_FurVector"); return; }
+            if (Searching && !ShowAll && !Matches(p)) return;
+            var v = p.vectorValue;
+            EditorGUI.showMixedValue = p.hasMixedValue;
+            EditorGUI.BeginChangeCheck();
+            var d = EditorGUILayout.Vector3Field(T("毛の向き (接空間, Z = 法線)", "Direction (tangent space, Z = normal)"), new Vector3(v.x, v.y, v.z));
+            float len = EditorGUILayout.Slider(T("毛の長さ (m)", "Length (m)"), v.w, 0, 0.2f);
+            EditorGUI.showMixedValue = false;
+            if (EditorGUI.EndChangeCheck()) p.vectorValue = new Vector4(d.x, d.y, d.z, len);
+        }
+
+        // fur pass blend / depth write by the fur render mode (0 transparent, 1 cutout, 2 two pass = a cutout core under
+        // transparent fur). Transparent fur writes no depth, so it draws after the opaque queue (else later opaque objects
+        // and the sky cover the fur beyond the silhouette); resetQueue: cutout goes back to the base mode's queue
+        public static void ApplyFurMode(Material m, bool resetQueue)
+        {
+            if (!m.HasProperty("_FurRenderMode")) return;
+            // 3 layers get their own variant: the geometry shader reserves room for the fins it may emit
+            if (m.HasProperty("_FurLayerNum") && m.GetFloat("_FurLayerNum") > 2.5f) m.EnableKeyword("_LUMI_FUR_L3"); else m.DisableKeyword("_LUMI_FUR_L3");
+            bool cut = Mathf.RoundToInt(m.GetFloat("_FurRenderMode")) == 1;
+            m.SetFloat("_FurSrcBlend", (float)(cut ? BlendMode.One : BlendMode.SrcAlpha));
+            m.SetFloat("_FurDstBlend", (float)(cut ? BlendMode.Zero : BlendMode.OneMinusSrcAlpha));
+            m.SetFloat("_FurZWrite", cut ? 1 : 0);
+            int baseMode = m.HasProperty("_RenderMode") ? Mathf.RoundToInt(m.GetFloat("_RenderMode")) : 0;
+            if (!cut && m.renderQueue <= (int)RenderQueue.GeometryLast) m.renderQueue = (int)RenderQueue.Transparent;
+            else if (cut && resetQueue && baseMode <= 1 && m.renderQueue >= (int)RenderQueue.Transparent)
+                m.renderQueue = baseMode == 1 ? (int)RenderQueue.AlphaTest : -1;
+        }
+
+        // the bundled noise (with lilToon's fine tiling) for a material coming to MitToon Fur without one
+        public const string FurNoiseGuid = "2792ce5075124fc8896a6aad8ecd9e7c";
+        public const float FurNoiseTiling = 256;
+        public static void EnsureFurNoise(Material m)
+        {
+            if (!m.HasProperty("_FurNoiseMask")) return;
+            string path = AssetDatabase.GUIDToAssetPath(FurNoiseGuid);
+            var cur = m.GetTexture("_FurNoiseMask");
+            if (cur == null) m.SetTexture("_FurNoiseMask", AssetDatabase.LoadAssetAtPath<Texture2D>(path));
+            if ((cur == null || AssetDatabase.GetAssetPath(cur) == path) && m.GetTextureScale("_FurNoiseMask") == Vector2.one)
+                m.SetTextureScale("_FurNoiseMask", Vector2.one * FurNoiseTiling);
         }
 
         void DrawMaskPaintTool()
@@ -2431,6 +2493,7 @@ namespace MitToon.Editor
                 if (mit && Mathf.RoundToInt(m.GetFloat("_RimModel")) == 1) m.EnableKeyword("_LUMI_RIM_LIL"); else m.DisableKeyword("_LUMI_RIM_LIL");
             }
             m.DisableKeyword("_LUMI_RIMSHADE");   // removed feature, cleared from old materials
+            ApplyFurMode(m, false);
             MigrateStencilSplit(m);
             SyncOutline2Stencil(m);
             // emission 1-4 are separate modules sharing one keyword; each has its own AudioLink
@@ -2496,6 +2559,7 @@ namespace MitToon.Editor
                 // the shadow light darkens by the blend factor: Max (lilToon's add pass, kept by the conversion) ignores it
                 if (m.HasProperty("_UsePCSS") && m.GetFloat("_UsePCSS") > 0.5f && m.HasProperty("_BlendOpAdd")) m.SetFloat("_BlendOpAdd", (float)BlendOp.Add);
             }
+            ApplyFurMode(m, false);   // transparent fur keeps its queue after the opaque ones
         }
 
         static void Set(Material m, BlendMode src, BlendMode dst, BlendMode srcAdd, BlendMode dstAdd, int zwrite, bool setZWrite)

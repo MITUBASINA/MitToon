@@ -80,6 +80,9 @@ float4 LumiComputeScreenPos(float4 posCS) { return ComputeScreenPos(posCS); }
 static float  lumiLVActive = 0;
 static float3 lumiL0 = 0, lumiL1r = 0, lumiL1g = 0, lumiL1b = 0;
 static float3 lumiLVSpec = 0;
+// the point light volumes' L1 (direction) alone, for the rims: the ambient shaping flattens it with the rest of the SH
+static float  lumiPtOn = 0;
+static float3 lumiPtL1r = 0, lumiPtL1g = 0, lumiPtL1b = 0;
 
 #if defined(_LUMI_LIGHTVOLUMES)
 void LumiLVScaleAdd(float k, float3 a0, float3 ar, float3 ag, float3 ab)
@@ -146,6 +149,8 @@ void LumiSetupAmbient(float4 p0, float4 p1, float4 p2, float3 posWS, float3 N, f
             float3 a0 = 0, ar = 0, ag = 0, ab = 0;
             LV_PointLightVolumeSH(posWS, N, _LVPointShading, a0, ar, ag, ab);
             LumiLVScaleAdd(_LVPointLights, a0, ar, ag, ab);
+            lumiPtL1r = ar * _LVPointLights; lumiPtL1g = ag * _LVPointLights; lumiPtL1b = ab * _LVPointLights;
+            lumiPtOn = 1;
         }
     #endif
         // saturation / minimum, then overall strength
@@ -155,6 +160,13 @@ void LumiSetupAmbient(float4 p0, float4 p1, float4 p2, float3 posWS, float3 N, f
         lumiL1r = lerp(l1l, lumiL1r, _LVSaturation); lumiL1g = lerp(l1l, lumiL1g, _LVSaturation); lumiL1b = lerp(l1l, lumiL1b, _LVSaturation);
         lumiL0 = max(lumiL0, _LVMinBrightness) * _LVStrength;
         lumiL1r *= _LVStrength; lumiL1g *= _LVStrength; lumiL1b *= _LVStrength;
+        [branch] if (lumiPtOn > 0.5)
+        {
+            float3 p1l = lumiPtL1r * 0.2126 + lumiPtL1g * 0.7152 + lumiPtL1b * 0.0722;
+            lumiPtL1r = lerp(p1l, lumiPtL1r, _LVSaturation) * _LVStrength;
+            lumiPtL1g = lerp(p1l, lumiPtL1g, _LVSaturation) * _LVStrength;
+            lumiPtL1b = lerp(p1l, lumiPtL1b, _LVSaturation) * _LVStrength;
+        }
         lumiLVSpec = 0;
         [branch] if (wantSpec && _LVSpecularMode < 1.5 && _LVSpecular > 0.001)
         {

@@ -33,12 +33,17 @@ namespace MitToon.Editor
             F(m, "_RefractStrength", 1); F(m, "_RefractIOR", 1.55f); F(m, "_RefractRoughness", blur); F(m, "_RefractDispersion", disp);
             F(m, "_RefractThickness", thick); F(m, "_RefractFacet", facet); F(m, "_Smoothness", blur > 0 ? 0.6f : 0.95f); F(m, "_Metallic", 0);
             F(m, "_UseClearCoat", 1); F(m, "_ClearCoatSmoothness", 0.98f); F(m, "_NoiseBlur", 0);
+            F(m, "_GemInnerReflect", 0); F(m, "_GemSparkle", 0); F(m, "_GemAbsorb", 0); F(m, "_GemEnvContrast", 1);
         }
-        static void Fur(Material m, float len, float layers, float density, float gravity, float wind, float random)
+        // len in m; mode 0 transparent, 1 cutout, 2 two pass (lilToon's fur modes)
+        static void Fur(Material m, float len, float layers, float rootWidth, float gravity, float wind, float random, int mode)
         {
             Sw(m, MitToonShaderGUI.FurShader);
-            F(m, "_FurLength", len); F(m, "_FurLayers", layers); F(m, "_FurDensity", density); F(m, "_FurGravity", gravity);
-            F(m, "_FurWind", wind); F(m, "_FurRandom", random); F(m, "_NoiseBlur", 0);
+            if (m.HasProperty("_FurVector")) m.SetVector("_FurVector", new Vector4(0, 0, 1, len));
+            F(m, "_FurLayerNum", layers); F(m, "_FurRootOffset", -rootWidth); F(m, "_FurGravity", gravity);
+            F(m, "_FurWind", wind); F(m, "_FurRandomize", random); F(m, "_FurRenderMode", mode); F(m, "_NoiseBlur", 0);
+            MitToonShaderGUI.EnsureFurNoise(m);
+            MitToonShaderGUI.ApplyFurMode(m, true);
         }
         static void AL(Material m, float glow, float rim, float hue, float bounce, float outline)
         {
@@ -321,14 +326,14 @@ namespace MitToon.Editor
                 F(m, "_Metallic", 0); F(m, "_Smoothness", 0.8f); F(m, "_UseClearCoat", 1); F(m, "_ClearCoatSmoothness", 0.96f); F(m, "_EnvReflStrength", 0.8f);
             }},
             new Preset { id = "glass", category = Mat, jp = "ガラス (後ろが透ける / Gem に切替)", en = "Glass (see-through, to Gem)", apply = m => Glass(m, 0, 0, 0.04f, 2) },
-            new Preset { id = "plush", category = Mat, jp = "ぬいぐるみ (短い毛 / Fur に切替)", en = "Plush (short fur, to Fur)", apply = m => Fur(m, 0.6f, 8, 400, 0.1f, 0.03f, 0.5f) },
+            new Preset { id = "plush", category = Mat, jp = "ぬいぐるみ (短い毛 / Fur に切替)", en = "Plush (short fur, to Fur)", apply = m => Fur(m, 0.006f, 2, 1, 0.1f, 0.03f, 0.2f, 1) },
 
             // ---------------------------------------------------------------- gem / fur / AudioLink
-            new Preset { id = "gemcut", category = Fx, jp = "宝石 (カット面 + 虹色)", en = "Gem (cut facets + fire)", apply = m => Glass(m, 0.7f, 0, 0.15f, 4) },
+            new Preset { id = "gemcut", category = Fx, jp = "宝石 (カット面 + 虹色)", en = "Gem (cut facets + fire)", apply = m => { Glass(m, 0.7f, 0, 0.15f, 4); F(m, "_GemInnerReflect", 0.6f); F(m, "_GemSparkle", 1.5f); } },
             new Preset { id = "frosted", category = Fx, jp = "すりガラス", en = "Frosted Glass", apply = m => Glass(m, 0, 0.5f, 0, 2) },
-            new Preset { id = "crystal", category = Fx, jp = "水晶 (厚く強い屈折)", en = "Crystal (thick, strong bend)", apply = m => { Glass(m, 0.3f, 0, 0.08f, 10); F(m, "_RefractIOR", 1.9f); } },
-            new Preset { id = "furshort", category = Fx, jp = "ファー (短毛)", en = "Fur (short)", apply = m => Fur(m, 0.8f, 8, 400, 0.1f, 0.05f, 0.5f) },
-            new Preset { id = "furlong", category = Fx, jp = "ファー (長毛 / ふさふさ)", en = "Fur (long, fluffy)", apply = m => Fur(m, 3, 14, 200, 0.6f, 0.2f, 0.8f) },
+            new Preset { id = "crystal", category = Fx, jp = "水晶 (厚く強い屈折)", en = "Crystal (thick, strong bend)", apply = m => { Glass(m, 0.3f, 0, 0.08f, 10); F(m, "_RefractIOR", 1.9f); F(m, "_GemInnerReflect", 0.4f); F(m, "_GemAbsorb", 0.5f); } },
+            new Preset { id = "furshort", category = Fx, jp = "ファー (短毛)", en = "Fur (short)", apply = m => Fur(m, 0.008f, 2, 1, 0.15f, 0.05f, 0.2f, 2) },
+            new Preset { id = "furlong", category = Fx, jp = "ファー (長毛 / ふさふさ)", en = "Fur (long, fluffy)", apply = m => Fur(m, 0.03f, 3, 1, 0.4f, 0.2f, 0.4f, 2) },
             new Preset { id = "furback", category = Fx, jp = "通常の MitToon に戻す", en = "Back to MitToon", apply = m => Sw(m, MitToonShaderGUI.BaseShaderName) },
             new Preset { id = "alsubtle", category = Fx, jp = "AudioLink: さりげなく (リムだけ脈打つ)", en = "AudioLink: subtle (rim pulse only)", apply = m => AL(m, 0, 0.8f, 0, 0, 0) },
             new Preset { id = "alparty", category = Fx, jp = "AudioLink: ノリノリ (色・ふくらみ・輪郭線)", en = "AudioLink: party (hue, bounce, outline)", apply = m => AL(m, 1, 1.5f, 0.25f, 0.4f, 1) },
@@ -344,7 +349,7 @@ namespace MitToon.Editor
             new Preset { id = "litemax", category = Light, jp = "最軽量 (画面効果をすべてオフ)", en = "Lightest (all screen effects off)", apply = m =>
             {
                 F(m, "_UseSSAO", 0); F(m, "_UseSoftShadow", 0); F(m, "_UseContactShadow", 0); F(m, "_UseDepthShadow", 0); F(m, "_UseOffsetRim", 0);
-                F(m, "_NoiseBlur", 0); F(m, "_PCSSSamples", 8); F(m, "_LVLite", 1); F(m, "_FurLayers", 6); F(m, "_FurLodDistance", 4);
+                F(m, "_NoiseBlur", 0); F(m, "_PCSSSamples", 8); F(m, "_LVLite", 1); F(m, "_FurLayerNum", 1); F(m, "_FurLodDistance", 4);
             }},
             new Preset { id = "litefar", category = Light, jp = "遠くで軽く (近くは高画質)", en = "Light When Far (full quality up close)", apply = m =>
             {

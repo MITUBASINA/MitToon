@@ -378,6 +378,7 @@ Shader "MitToon/MitToon Outline Tessellation"
         _RimNormalStrength ("ノーマルマップ強度|Normal Map Strength", Range(0, 1)) = 1
         _RimEnableLighting ("ライトの色を反映|Apply Lighting", Range(0, 1)) = 1
         _RimEnvLight ("環境光の向きを反映|Follow Ambient Direction", Range(0, 1)) = 1
+        _RimOtherLights ("ほかのライトも拾う (点光源 / ポイントライトボリューム)|Other Lights (point lights / point light volumes)", Range(0, 1)) = 1
         _RimBackfaceMask ("裏面で消す|Backface Mask", Range(0, 1)) = 1
         [Enum(Fresnel,0,Screen Space Depth,1)] _RimMode ("リムの方式|Rim Mode", Float) = 0
         _RimDepthWidth ("深度リムの幅 (cm)|Depth Rim Width (cm)", Range(0, 3)) = 0.4
@@ -403,6 +404,7 @@ Shader "MitToon/MitToon Outline Tessellation"
         _Rim2NormalStrength ("ノーマルマップ強度|Normal Map Strength", Range(0, 1)) = 1
         _Rim2EnableLighting ("ライトの色を反映|Apply Lighting", Range(0, 1)) = 1
         _Rim2EnvLight ("環境光の向きを反映|Follow Ambient Direction", Range(0, 1)) = 1
+        _Rim2OtherLights ("ほかのライトも拾う (点光源 / ポイントライトボリューム)|Other Lights (point lights / point light volumes)", Range(0, 1)) = 1
         _Rim2BackfaceMask ("裏面で消す|Backface Mask", Range(0, 1)) = 1
         [Enum(Add,0,Screen,1,Multiply,2,Replace,3)] _Rim2BlendMode ("合成モード|Blend Mode", Float) = 0
         _Rim2LitSideOnly ("光の当たる側にだけ出す|Lit Side Only", Range(0, 1)) = 0
@@ -425,6 +427,7 @@ Shader "MitToon/MitToon Outline Tessellation"
         _Rim3NormalStrength ("ノーマルマップ強度|Normal Map Strength", Range(0, 1)) = 1
         _Rim3EnableLighting ("ライトの色を反映|Apply Lighting", Range(0, 1)) = 1
         _Rim3EnvLight ("環境光の向きを反映|Follow Ambient Direction", Range(0, 1)) = 1
+        _Rim3OtherLights ("ほかのライトも拾う (点光源 / ポイントライトボリューム)|Other Lights (point lights / point light volumes)", Range(0, 1)) = 1
         _Rim3BackfaceMask ("裏面で消す|Backface Mask", Range(0, 1)) = 1
         [Enum(Add,0,Screen,1,Multiply,2,Replace,3)] _Rim3BlendMode ("合成モード|Blend Mode", Float) = 0
         _Rim3LitSideOnly ("光の当たる側にだけ出す|Lit Side Only", Range(0, 1)) = 0
@@ -605,6 +608,16 @@ Shader "MitToon/MitToon Outline Tessellation"
         _RefractColor ("屈折の色 (A=メインカラーの乗算)|Refraction Tint (A = multiply main)", Color) = (1, 1, 1, 1)
         _RefractThickness ("厚み (cm, Gem の画面屈折)|Thickness (cm, Gem screen refraction)", Range(0, 20)) = 3
         _RefractFacet ("カット面 (宝石のファセット)|Cut Facets (gem)", Range(0, 1)) = 0
+        _GemEnvContrast ("景色のコントラスト|Scenery Contrast", Range(0.5, 4)) = 1
+        _GemEnvColor ("景色の色|Scenery Colour", Color) = (1, 1, 1, 1)
+        _GemInnerReflect ("内部反射|Inner Reflection", Range(0, 2)) = 0
+        _GemAbsorb ("色の深さ (厚いところほど濃く)|Colour Depth (deeper where thick)", Range(0, 4)) = 0
+        _GemAbsorbColor ("吸収の色 (メインカラーに乗算)|Absorption Colour (x main colour)", Color) = (1, 1, 1, 1)
+        _GemSparkle ("きらめき|Sparkle", Range(0, 8)) = 0
+        [HDR] _GemParticleColor ("きらめきの色|Sparkle Colour", Color) = (1, 1, 1, 1)
+        _GemSparkleAmount ("きらめきの量|Sparkle Amount", Range(0, 1)) = 0.5
+        _GemParticleLoop ("きらめきの細かさ|Sparkle Density", Range(1, 32)) = 8
+        _GemSparkleSpeed ("きらめきの速さ|Sparkle Speed", Range(0, 4)) = 0
         // ---- Vertex wobble
         _WobbleStrength ("揺れの大きさ (cm)|Wobble Amount (cm)", Range(0, 10)) = 0
         _WobbleDir ("揺れる向き (ワールド)|Wobble Direction (world)", Vector) = (1, 0, 0.3, 0)
@@ -1164,6 +1177,7 @@ Shader "MitToon/MitToon Outline Tessellation"
             #pragma shader_feature_local _LUMI_FACESDF
             #pragma shader_feature_local _LUMI_COMPAT
             #pragma shader_feature_local _LUMI_SHADE_LIL
+            #pragma shader_feature_local _LUMI_RIM
             #pragma shader_feature_local _LUMI_RIM_LIL
             #pragma shader_feature_local _LUMI_HDRPSHADING
             #pragma shader_feature_local _LUMI_BACKLIGHT

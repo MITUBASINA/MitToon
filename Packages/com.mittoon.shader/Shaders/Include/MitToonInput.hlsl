@@ -71,6 +71,8 @@ CBUFFER_START(UnityPerMaterial)
     float4 _BackfaceColor; float _BackfaceMainBlend, _BackfaceFlipNormal;
     float  _RefractStrength, _RefractIOR, _RefractRoughness, _RefractDispersion; float4 _RefractColor;
     float  _RefractThickness, _RefractFacet;
+    float  _GemEnvContrast, _GemInnerReflect, _GemAbsorb, _GemSparkle, _GemSparkleAmount, _GemParticleLoop, _GemSparkleSpeed;
+    float4 _GemEnvColor, _GemAbsorbColor, _GemParticleColor;
     float  _WobbleStrength, _WobbleSpeed, _WobbleFrequency, _WobbleGust, _WobbleVertexColor; float4 _WobbleDir;
     float  _MirrorVisibility, _CameraVisibility, _UVTileUV, _UVTileHide;
     float  _ShadowCasterBias, _ShadowCasterNormalBias, _ShadowCasterBiasView;
@@ -208,6 +210,7 @@ CBUFFER_START(UnityPerMaterial)
     float  _Outline2Width, _Outline2MainBlend, _Outline2EnableLighting, _Outline2ZBias, _Outline2Silhouette;
     float4 _Outline2Color;
     float  _RimEnvLight, _Rim2EnvLight, _Rim3EnvLight;
+    float  _RimOtherLights, _Rim2OtherLights, _Rim3OtherLights;
     float  _UsePCSS, _PCSSLightSize, _PCSSMaxBlur, _PCSSSamples, _PCSSToon;
     float  _PCSSWorldLight;
     float  _PCSSShadowStrength, _DstBlendAdd, _PCSSBorder;
