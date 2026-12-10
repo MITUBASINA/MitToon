@@ -94,7 +94,7 @@ void LumiLVScaleAdd(float k, float3 a0, float3 ar, float3 ag, float3 ab)
 bool LumiLVOn()
 {
 #if defined(_LUMI_LIGHTVOLUMES)
-    return LightVolumesEnabled() > 0.5 && LightVolumesVersion() >= VRCLV_MIN_SUPPORTED_VERSION;
+    return LUMI_LITE_ON(_UseLightVolumes) && LightVolumesEnabled() > 0.5 && LightVolumesVersion() >= VRCLV_MIN_SUPPORTED_VERSION;
 #else
     return false;
 #endif

@@ -142,6 +142,7 @@ CBUFFER_START(UnityPerMaterial)
     float  _Emission3Rainbow, _Emission3RainbowSpeed, _Emission3RainbowScale, _Emission3RainbowMode;
     float  _AudioLinkBand, _AudioLinkStrength, _AudioLinkMin, _AudioLinkDelay;
     float  _UseAudioLink, _UseEmission;
+    float  _UseBumpMap, _UseLightVolumes;   // (Lite: its features are compiled in, these switch them)
     float  _ALReactRim, _ALReactRimBand, _ALReactHue, _ALReactHueBand, _ALReactBounce, _ALReactBounceBand, _ALReactOutline, _ALReactOutlineBand;
     float4 _ALReactOutlineColor, _ALReactHueMask_ST, _ALReactBounceMask_ST;
     float  _Emission2AudioLink, _Emission2ALBand, _Emission2ALStrength, _Emission2ALMin, _Emission2ALDelay;
@@ -250,6 +251,14 @@ CBUFFER_START(UnityPerMaterial)
     float  _UseEdgeTint, _EdgeTintWidth, _EdgeTintSoftness, _EdgeTintLitSide, _EdgeTintPower, _EdgeTintNormalMap, _EdgeTintAlbedo,
            _EdgeTintKeepBrightness, _EdgeTintUseShadowColor, _EdgeTintGlow;
 CBUFFER_END
+// Lite compiles its features in (no keywords): there their toggles switch them; the full shader has the keyword for that
+#if defined(LUMI_LITE)
+    #define LUMI_LITE_ON(t) ((t) > 0.5)
+    #define LUMI_LITE_BRANCH [branch]
+#else
+    #define LUMI_LITE_ON(t) true
+    #define LUMI_LITE_BRANCH
+#endif
 // set globally by the VRChat client (0 = normal view)
 float _VRChatMirrorMode;
 float _VRChatCameraMode;

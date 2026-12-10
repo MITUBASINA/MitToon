@@ -680,23 +680,10 @@ float2x3 LumiEdgeTint(LumiSurface s, LumiInputData d, float lit)
     return float2x3(m, glow);
 }
 
-#if defined(_LUMI_RIM) && !defined(_LUMI_COMPAT) && !defined(_LUMI_RIM_LIL)
-// one rim lit by an additional light: the rim's own shape and masks with this light's direction, in its colour, on its side
-float3 LumiRimAddOne(LumiSurface s, LumiInputData d, LumiCtx c, float3 L, float3 lc, float shadow, float normalStr, float fresnel,
-                     float narrow, float border, float blur, float lightDir, float shadowMask, float backMask, float litSide, float litBlur,
-                     float4 rt, float4 color, float hue, float mainStr, float emission)
-{
-    float3 Nr = normalize(lerp(s.Ng, s.N, normalStr));
-    float NoL = dot(Nr, L);
-    float r = LumiSmoothBorder(pow(saturate(1.0 - dot(Nr, c.hV)), fresnel) * LumiRimNarrow(NoL, narrow), border, blur);
-    r = LumiRimLightMask(r, NoL, lightDir, shadowMask, backMask, litSide, litBlur, shadow, d.facing);
-    float3 rb = LumiRimHue(color.rgb, hue) * rt.rgb * lerp(1, s.albedo, mainStr);
-    return rb * lc * (saturate(r) * color.a * rt.a * (1.0 - emission) * saturate(NoL * 0.5 + 0.5));
-}
-#endif
 // rims 1-3 lit by this additional light (point / spot), as the base pass lights them with the main light.
 // Add / Screen rims that take the lighting only (an additive pass can not multiply or replace); a screen space depth
-// rim stays with the base pass. Not on the lilToon rim model (main light only, as lilToon)
+// rim stays with the base pass. Not on the lilToon rim model (main light only, as lilToon).
+// One loop over the rims: one copy of the rim code instead of three (a shorter program builds faster when loaded)
 float3 LumiRimAdditional(LumiSurface s, LumiInputData d, LumiCtx c, LumiLight light)
 {
     float3 o = 0;
@@ -709,21 +696,25 @@ float3 LumiRimAdditional(LumiSurface s, LumiInputData d, LumiCtx c, LumiLight li
         float3 lc = LumiLimitMax(LumiKeepChroma(light.color, _LightColorStrength) * light.distanceAttenuation) * _AddLightStrength;
         lc = lerp(lc, LumiLuminance(lc).xxx, _AddLightMonochrome);
         lc *= min(1.0, _AddLightMaxLimit / max(LumiLuminance(lc), 1e-4)) * (1.0 - _AsUnlit);
-        float3 L = light.direction;
-        float sh = light.shadowAttenuation;
         float2 uv = s.uvMain;
-        [branch] if (k1 > 0.001)
-            o += k1 * LumiRimAddOne(s, d, c, L, lc, sh, _RimNormalStrength, _RimFresnelPower, _RimDirNarrow, _RimBorder, _RimBlur, _RimLightDir, _RimShadowMask,
-                                    _RimBackfaceMask, _RimLitSideOnly, _RimLitSideBlur, LUMI_SAMPLE(_RimTex, LUMI_TF(_RimTex, uv)), _RimColor, _RimHueSpeed,
-                                    _RimMainStrength, _RimEmission);
-        [branch] if (k2 > 0.001)
-            o += k2 * LumiRimAddOne(s, d, c, L, lc, sh, _Rim2NormalStrength, _Rim2FresnelPower, _Rim2DirNarrow, _Rim2Border, _Rim2Blur, _Rim2LightDir, _Rim2ShadowMask,
-                                    _Rim2BackfaceMask, _Rim2LitSideOnly, _Rim2LitSideBlur, LUMI_SAMPLE(_Rim2Tex, LUMI_TF(_Rim2Tex, uv)), _Rim2Color, _Rim2HueSpeed,
-                                    _Rim2MainStrength, _Rim2Emission);
-        [branch] if (k3 > 0.001)
-            o += k3 * LumiRimAddOne(s, d, c, L, lc, sh, _Rim3NormalStrength, _Rim3FresnelPower, _Rim3DirNarrow, _Rim3Border, _Rim3Blur, _Rim3LightDir, _Rim3ShadowMask,
-                                    _Rim3BackfaceMask, _Rim3LitSideOnly, _Rim3LitSideBlur, LUMI_SAMPLE(_Rim3Tex, LUMI_TF(_Rim3Tex, uv)), _Rim3Color, _Rim3HueSpeed,
-                                    _Rim3MainStrength, _Rim3Emission);
+        float4 t1 = LUMI_SAMPLE(_RimTex, LUMI_TF(_RimTex, uv)), t2 = LUMI_SAMPLE(_Rim2Tex, LUMI_TF(_Rim2Tex, uv)), t3 = LUMI_SAMPLE(_Rim3Tex, LUMI_TF(_Rim3Tex, uv));
+        [loop] for (int i = 0; i < 3; i++)
+        {
+            bool a = i == 0, b = i == 1;
+            #define LUMI_RSEL(n) (a ? _Rim##n : (b ? _Rim2##n : _Rim3##n))
+            float k = a ? k1 : (b ? k2 : k3);
+            [branch] if (k > 0.001)
+            {
+                float3 Nr = normalize(lerp(s.Ng, s.N, LUMI_RSEL(NormalStrength)));
+                float NoL = dot(Nr, light.direction);
+                float r = LumiSmoothBorder(pow(saturate(1.0 - dot(Nr, c.hV)), LUMI_RSEL(FresnelPower)) * LumiRimNarrow(NoL, LUMI_RSEL(DirNarrow)), LUMI_RSEL(Border), LUMI_RSEL(Blur));
+                r = LumiRimLightMask(r, NoL, LUMI_RSEL(LightDir), LUMI_RSEL(ShadowMask), LUMI_RSEL(BackfaceMask), LUMI_RSEL(LitSideOnly), LUMI_RSEL(LitSideBlur), light.shadowAttenuation, d.facing);
+                float4 rt = a ? t1 : (b ? t2 : t3), col = LUMI_RSEL(Color);
+                float3 rb = LumiRimHue(col.rgb, LUMI_RSEL(HueSpeed)) * rt.rgb * lerp(1, s.albedo, LUMI_RSEL(MainStrength));
+                o += rb * lc * (k * saturate(r) * col.a * rt.a * (1.0 - LUMI_RSEL(Emission)) * saturate(NoL * 0.5 + 0.5));
+            }
+            #undef LUMI_RSEL
+        }
     }
 #endif
     return o;
@@ -872,37 +863,45 @@ float LumiScreenSpaceValidity(LumiInputData d)
     return v;
 }
 
-// the other lights on a rim (normal N), each lighting its own side: the 4 vertex lights (point lights without their own
-// pass), and the direction of the light volume point lights (their colour is in the ambient's average, their direction
-// is flattened there with the rest of the SH by the ambient shaping)
-void LumiRimOtherLights(LumiGI gi, float3 posWS, float3 N, out float3 vl, out float3 ptDir)
+// the other lights for the rims, gathered once per pixel as an L1 SH (L0 + one L1 per colour channel): each vertex
+// light's half lambert, colour * (0.5 + 0.5 N.L), is linear in the normal, so their sum is exactly L0 + L1.N. pR/pG/pB:
+// the light volume point lights' direction (their colour is in the ambient's average; the ambient shaping flattens their
+// direction there). One copy of this code for all three rims (a light loop per rim made the program much longer)
+struct LumiRimOthers { float3 L0, L1r, L1g, L1b, pR, pG, pB; float flat; };
+LumiRimOthers LumiRimOthersInit(LumiGI gi, float3 posWS)
 {
-    vl = 0; ptDir = 0;
+    LumiRimOthers o = (LumiRimOthers)0;
 #if defined(UNITY_PASS_FORWARDBASE)
     [branch] if (lumiPointLum > 1e-5)   // vertex lights in this draw (VERTEXLIGHT_ON is a vertex stage keyword)
     {
-        [unroll] for (int k = 0; k < 4; k++)
+        [loop] for (int k = 0; k < 4; k++)
         {
             float3 toL = float3(unity_4LightPosX0[k], unity_4LightPosY0[k], unity_4LightPosZ0[k]) - posWS;
             float d2 = max(dot(toL, toL), 1e-6);
             float range = 5.0 * rsqrt(max(unity_4LightAtten0[k], 1e-6));
             float atten = (1.0 / (1.0 + d2 * unity_4LightAtten0[k])) * saturate(1.0 - d2 / (range * range));
             float3 lc = LumiLimitMax(LumiKeepChroma(unity_LightColor[k].rgb * _VertexLightStrength, _LightColorStrength) * atten) * _AddLightStrength;
-            lc = lerp(lc, LumiLuminance(lc).xxx, _AddLightMonochrome);
-            vl += lc * saturate(dot(N, toL * rsqrt(d2)) * 0.5 + 0.5);
+            lc = lerp(lc, LumiLuminance(lc).xxx, _AddLightMonochrome) * 0.5;
+            float3 dir = toL * rsqrt(d2);
+            o.L0 += lc; o.L1r += dir * lc.r; o.L1g += dir * lc.g; o.L1b += dir * lc.b;
         }
     }
 #endif
 #if defined(_LUMI_LIGHTVOLUMES)
     if (lumiPtOn > 0.5 && lumiLVActive > 0.5)
-        ptDir = float3(dot(lumiPtL1r, N), dot(lumiPtL1g, N), dot(lumiPtL1b, N)) * (gi.ambScale * (1.0 - saturate(gi.probeW)));
+    {
+        float k = gi.ambScale * (1.0 - saturate(gi.probeW));
+        o.pR = lumiPtL1r * k; o.pG = lumiPtL1g * k; o.pB = lumiPtL1b * k;
+    }
 #endif
+    o.flat = 1.0 - (1.0 - saturate(gi.flatness * _AmbientShape)) * (1.0 - _AmbientFlatten);
+    return o;
 }
 
 // light reaching a rim: the ambient (SH / Light Volumes) along the rim normal plus the lights on that side,
 // so a rim brightens and takes the colour of the side the environment light comes from.
 // others: the other lights too (vertex lights, light volume point lights), each on its own side
-float3 LumiRimEnvLight(LumiGI gi, LumiCtx c, float3 posWS, float3 mainColor, float3 N, float amount, float others)
+float3 LumiRimEnvLight(LumiGI gi, LumiCtx c, float3 mainColor, float3 N, float amount, float others, LumiRimOthers ro)
 {
     float3 l = c.litLight;
     if (amount > 0.0)
@@ -912,11 +911,10 @@ float3 LumiRimEnvLight(LumiGI gi, LumiCtx c, float3 posWS, float3 mainColor, flo
     }
     [branch] if (others > 0.001)
     {
-        float3 vl, ptDir;
-        LumiRimOtherLights(gi, posWS, N, vl, ptDir);
         // the point lights' direction: what the ambient shaping took away (all of it without "follow ambient direction")
-        float flat = 1.0 - (1.0 - saturate(gi.flatness * _AmbientShape)) * (1.0 - _AmbientFlatten);
-        l = LumiLimitLight(max(l + (vl + ptDir * lerp(1.0, flat, amount)) * others, 0));
+        float k = lerp(1.0, ro.flat, amount);
+        float3 o = ro.L0 + float3(dot(ro.L1r + ro.pR * k, N), dot(ro.L1g + ro.pG * k, N), dot(ro.L1b + ro.pB * k, N));
+        l = LumiLimitLight(max(l + o * others, 0));
     }
     return l;
 }
@@ -942,6 +940,9 @@ float3 LumiRimLayers(float3 col, LumiSurface s, LumiInputData d, LumiCtx c, Lumi
         col = LumiCompatRim(col, s, d, c.hV, c.toonDir, c.litLight, lit, _Rim3NormalStrength, _Rim3FresnelPower, _Rim3Border, _Rim3Blur, _Rim3BackfaceMask, _Rim3ShadowMask,
                          _Rim3MainStrength, _Rim3EnableLighting, _Rim3Color, LUMI_SAMPLE(_Rim3Tex, LUMI_TF(_Rim3Tex, uv)), _Rim3BlendMode, _Rim3LightDir, 0);
 #elif defined(_LUMI_RIM) && !defined(_LUMI_COMPAT)
+    LumiRimOthers ro = (LumiRimOthers)0;
+    [branch] if (_UseRim * _RimOtherLights + _UseRim2 * _Rim2OtherLights + _UseRim3 * _Rim3OtherLights > 0.001)
+        ro = LumiRimOthersInit(gi, d.posWS);
     [branch] if (_UseRim > 0.5)
     {
         float3 Nr = normalize(lerp(s.Ng, s.N, _RimNormalStrength));
@@ -953,7 +954,7 @@ float3 LumiRimLayers(float3 col, LumiSurface s, LumiInputData d, LumiCtx c, Lumi
         float4 rt = LUMI_SAMPLE(_RimTex, LUMI_TF(_RimTex, uv));
         float3 rb = LumiRimHue(_RimColor.rgb, _RimHueSpeed) * rt.rgb * lerp(1, s.albedo, _RimMainStrength);
         float ra = saturate(r) * _RimColor.a * rt.a;
-        col = LumiRimBlend(col, rb * lerp(1, LumiRimEnvLight(gi, c, d.posWS, mainColor, Nr, _RimEnvLight, _RimOtherLights), _RimEnableLighting), ra * (1.0 - _RimEmission), _RimBlendMode);
+        col = LumiRimBlend(col, rb * lerp(1, LumiRimEnvLight(gi, c, mainColor, Nr, _RimEnvLight, _RimOtherLights, ro), _RimEnableLighting), ra * (1.0 - _RimEmission), _RimBlendMode);
         rimEmis += rb * (ra * _RimEmission * LumiRimBlink(_RimEmissionStrength, _RimBlink));
     }
     [branch] if (_UseRim2 > 0.5)
@@ -965,7 +966,7 @@ float3 LumiRimLayers(float3 col, LumiSurface s, LumiInputData d, LumiCtx c, Lumi
         float4 rt = LUMI_SAMPLE(_Rim2Tex, LUMI_TF(_Rim2Tex, uv));
         float3 rb = LumiRimHue(_Rim2Color.rgb, _Rim2HueSpeed) * rt.rgb * lerp(1, s.albedo, _Rim2MainStrength);
         float ra = saturate(r) * _Rim2Color.a * rt.a;
-        col = LumiRimBlend(col, rb * lerp(1, LumiRimEnvLight(gi, c, d.posWS, mainColor, Nr, _Rim2EnvLight, _Rim2OtherLights), _Rim2EnableLighting), ra * (1.0 - _Rim2Emission), _Rim2BlendMode);
+        col = LumiRimBlend(col, rb * lerp(1, LumiRimEnvLight(gi, c, mainColor, Nr, _Rim2EnvLight, _Rim2OtherLights, ro), _Rim2EnableLighting), ra * (1.0 - _Rim2Emission), _Rim2BlendMode);
         rimEmis += rb * (ra * _Rim2Emission * LumiRimBlink(_Rim2EmissionStrength, _Rim2Blink));
     }
     [branch] if (_UseRim3 > 0.5)
@@ -977,7 +978,7 @@ float3 LumiRimLayers(float3 col, LumiSurface s, LumiInputData d, LumiCtx c, Lumi
         float4 rt = LUMI_SAMPLE(_Rim3Tex, LUMI_TF(_Rim3Tex, uv));
         float3 rb = LumiRimHue(_Rim3Color.rgb, _Rim3HueSpeed) * rt.rgb * lerp(1, s.albedo, _Rim3MainStrength);
         float ra = saturate(r) * _Rim3Color.a * rt.a;
-        col = LumiRimBlend(col, rb * lerp(1, LumiRimEnvLight(gi, c, d.posWS, mainColor, Nr, _Rim3EnvLight, _Rim3OtherLights), _Rim3EnableLighting), ra * (1.0 - _Rim3Emission), _Rim3BlendMode);
+        col = LumiRimBlend(col, rb * lerp(1, LumiRimEnvLight(gi, c, mainColor, Nr, _Rim3EnvLight, _Rim3OtherLights, ro), _Rim3EnableLighting), ra * (1.0 - _Rim3Emission), _Rim3BlendMode);
         rimEmis += rb * (ra * _Rim3Emission * LumiRimBlink(_Rim3EmissionStrength, _Rim3Blink));
     }
 #endif
@@ -1009,7 +1010,7 @@ float3 LumiOffsetRimLayer(float3 col, LumiSurface s, LumiInputData d, LumiCtx c,
         // lit rim: lit by what reaches its side (lights + ambient SH / Light Volumes along the normal), split into
         // brightness (strongest channel) and hue, so the rim keeps its own brightness when only the colour is taken over
         float3 rc = baseC * _OffsetRimStrength * lerp(1, s.albedo, _OffsetRimAlbedo);
-        float3 rl = LumiRimEnvLight(gi, c, d.posWS, mainColor, rimLN, 1.0, 0);
+        float3 rl = LumiRimEnvLight(gi, c, mainColor, rimLN, 1.0, 0, (LumiRimOthers)0);
         float peak = max(rl.r, max(rl.g, rl.b));
         // the hue comes from the light before the body's colour reduction (dark worlds wash the ambient out for the
         // shading, a rim should still pick up the world's colour); near black it fades to white instead of noise
@@ -1480,6 +1481,7 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
     float3 colPreRim = col;   // (AudioLink pulse of matcap + rims below)
     // ---- MatCap
 #if defined(_LUMI_MATCAP) && !defined(_LUMI_COMPAT)
+    LUMI_LITE_BRANCH if (LUMI_LITE_ON(_UseMatCap))
     {
         float3 Nm = s.N;
         if (_UseMatCapBump > 0.5)
@@ -1571,14 +1573,16 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
         float3 absorb = 1;
         if (_GemAbsorb > 0.001) absorb = pow(max(_GemAbsorbColor.rgb * s.albedo, 1e-4), _GemAbsorb / max(abs(dot(gN, c.V)), 0.15));
         env *= absorb;
+        // one after the other, not nested (nested, fxc fails when the outer condition is a constant: baked settings)
+        float3 inner = 0;
         [branch] if (_GemInnerReflect > 0.001 || _GemSparkle > 0.001)
         {
             float3 t = refract(-c.V, gN, 1.0 / _RefractIOR);
-            float3 inner = LumiGemScenery(LumiGIReflection(gi, reflect(t, normalize(reflect(-gN, c.V))), d.posWS, _RefractRoughness)) * absorb * absorb;
+            inner = LumiGemScenery(LumiGIReflection(gi, reflect(t, normalize(reflect(-gN, c.V))), d.posWS, _RefractRoughness)) * absorb * absorb;
             env += inner * _GemInnerReflect;
-            [branch] if (_GemSparkle > 0.001)
-                env += LumiGemSparkle(gN, c.hV) * _GemSparkle * _GemParticleColor.rgb * (inner + c.litLight * absorb);
         }
+        [branch] if (_GemSparkle > 0.001)
+            env += LumiGemSparkle(gN, c.hV) * _GemSparkle * _GemParticleColor.rgb * (inner + c.litLight * absorb);
 #else
         float3 env = LumiGIReflection(gi, refract(-c.V, s.N, 1.0 / _RefractIOR), d.posWS, _RefractRoughness);
         if (_RefractDispersion > 0.001)

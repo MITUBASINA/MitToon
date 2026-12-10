@@ -408,7 +408,7 @@ LumiSurface LumiInitSurface(LumiInputData d)
     // ---- Normal
     float3 nTS = float3(0, 0, 1);
 #if defined(_LUMI_NORMALMAP)
-    nTS = LumiUnpackNormal(_BumpMap.SampleBias(sampler_MainTex, LUMI_TF(_BumpMap, uv), _QMipBias), _BumpScale * LUMI_SAMPLE(_BumpMask, LUMI_TF(_BumpMask, d.uv0)).r);
+    if (LUMI_LITE_ON(_UseBumpMap)) nTS = LumiUnpackNormal(_BumpMap.SampleBias(sampler_MainTex, LUMI_TF(_BumpMap, uv), _QMipBias), _BumpScale * LUMI_SAMPLE(_BumpMask, LUMI_TF(_BumpMask, d.uv0)).r);
     if (_UseBump2 > 0.5)
     {
         float3 n2 = LumiUnpackNormal(_Bump2Map.Sample(sampler_trilinear_repeat, d.uv0 * _Bump2Map_ST.xy + _Bump2Map_ST.zw), _Bump2Scale * LUMI_SAMPLE(_Bump2Mask, LUMI_TF(_Bump2Mask, uv)).r);

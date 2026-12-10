@@ -29,6 +29,8 @@ namespace MitToon.Editor
         const string PrefMerge = "MitToon.Build.MergeSame";
         const string MenuPasses = "Tools/MitToon/アップロード時の最適化/何も描かないパスを省く (Skip Idle Passes)";
         const string MenuMerge = "Tools/MitToon/アップロード時の最適化/同じマテリアルをまとめる (Merge Identical Materials)";
+        const string PrefBake = "MitToon.Build.BakeSettings";
+        const string MenuBake = "Tools/MitToon/アップロード時の最適化/設定をシェーダーに焼き込む (Bake Settings into Shader)";
         public const string TempDir = "Assets/ZZZ_MitToonBuildTemp";
         const string CachePath = "Library/MitToonTextureUse.txt";
         const string DepthTex = "_CameraDepthTexture";
@@ -37,6 +39,8 @@ namespace MitToon.Editor
         public static bool DepthLightAuto { get => EditorPrefs.GetBool(PrefDepth, true); set => EditorPrefs.SetBool(PrefDepth, value); }
         public static bool SkipIdlePasses { get => EditorPrefs.GetBool(PrefPasses, true); set => EditorPrefs.SetBool(PrefPasses, value); }
         public static bool MergeSame { get => EditorPrefs.GetBool(PrefMerge, true); set => EditorPrefs.SetBool(PrefMerge, value); }
+        // the material settings as constants in a copy of the shader: much shorter programs, so the avatar loads faster
+        public static bool BakeSettings { get => EditorPrefs.GetBool(PrefBake, true); set => EditorPrefs.SetBool(PrefBake, value); }
 
         [MenuItem(MenuStrip, false, 200)] static void ToggleStrip() => StripUnused = !StripUnused;
         [MenuItem(MenuStrip, true)] static bool ToggleStripCheck() { Menu.SetChecked(MenuStrip, StripUnused); return true; }
@@ -46,14 +50,19 @@ namespace MitToon.Editor
         [MenuItem(MenuPasses, true)] static bool TogglePassesCheck() { Menu.SetChecked(MenuPasses, SkipIdlePasses); return true; }
         [MenuItem(MenuMerge, false, 203)] static void ToggleMerge() => MergeSame = !MergeSame;
         [MenuItem(MenuMerge, true)] static bool ToggleMergeCheck() { Menu.SetChecked(MenuMerge, MergeSame); return true; }
+        [MenuItem(MenuBake, false, 204)] static void ToggleBake() => BakeSettings = !BakeSettings;
+        [MenuItem(MenuBake, true)] static bool ToggleBakeCheck() { Menu.SetChecked(MenuBake, BakeSettings); return true; }
+        const string MenuPack = "Tools/MitToon/アップロード時の最適化/マスクを 1 枚にまとめる (Pack Masks, with baking)";
+        [MenuItem(MenuPack, false, 205)] static void TogglePack() => MitToonShaderBake.PackMasks = !MitToonShaderBake.PackMasks;
+        [MenuItem(MenuPack, true)] static bool TogglePackCheck() { Menu.SetChecked(MenuPack, MitToonShaderBake.PackMasks); return true; }
 
         public class Report
         {
-            public int materials, textures, stale, staleTextures, simplified, merged;
+            public int materials, textures, stale, staleTextures, simplified, merged, baked;
             public bool depthLightRemoved;
             public override string ToString() =>
                 $"materials {materials}, textures unlinked {textures} (+{staleTextures} from other shaders' leftovers), stale properties {stale}, " +
-                $"idle passes skipped on {simplified}, merged {merged}, depth light removed {depthLightRemoved}";
+                $"idle passes skipped on {simplified}, merged {merged}, settings baked on {baked}, depth light removed {depthLightRemoved}";
         }
 
         // save: stores a new material as an asset (the build needs persistent assets); null = keep it in memory (tests)
@@ -103,6 +112,7 @@ namespace MitToon.Editor
                     if (changed) r.sharedMaterials = mats;
                 }
             }
+            if (BakeSettings) rep.baked = MitToonShaderBake.Process(root, animated, animProps, save, null, save == null ? null : (Action<Texture2D>)SaveTempTexture);
             SaveCache();
             return rep;
         }
@@ -147,7 +157,7 @@ namespace MitToon.Editor
             {
                 bool outline = MitToonShaderGUI.IsOutlineShader(sh) && (src.GetFloat("_OutlineWidth") > 0 || src.GetFloat("_Outline2Width") > 0);
                 bool two = src.HasProperty("_RenderMode") && MitToonShaderGUI.IsTwoPassMode(Mathf.RoundToInt(src.GetFloat("_RenderMode")));
-                target = MitToonShaderGUI.ShaderNameFor(outline, two, MitToonShaderGUI.IsTessShader(sh));
+                target = MitToonShaderGUI.ShaderNameFor(outline, two, MitToonShaderGUI.IsTessShader(sh), MitToonShaderGUI.IsLiteShader(sh));
             }
             else return null;
             if (target == name) return null;
@@ -377,6 +387,12 @@ namespace MitToon.Editor
         {
             if (!AssetDatabase.IsValidFolder(TempDir)) AssetDatabase.CreateFolder("Assets", TempDir.Substring("Assets/".Length));
             AssetDatabase.CreateAsset(m, AssetDatabase.GenerateUniqueAssetPath(TempDir + "/" + Sanitize(m.name) + ".mat"));
+        }
+
+        public static void SaveTempTexture(Texture2D t)
+        {
+            if (!AssetDatabase.IsValidFolder(TempDir)) AssetDatabase.CreateFolder("Assets", TempDir.Substring("Assets/".Length));
+            AssetDatabase.CreateAsset(t, AssetDatabase.GenerateUniqueAssetPath(TempDir + "/" + Sanitize(t.name) + ".asset"));
         }
 
         public static void CleanTemp()

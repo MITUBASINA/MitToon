@@ -289,6 +289,7 @@ namespace MitToon.Editor
             Undo.RecordObjects(targets, "MitToon Batch Edit");
             bool outlineChanged = shaderChanged && MitToonShaderGUI.IsOutlineShader(proxy.shader) != MitToonShaderGUI.IsOutlineShader(shaderBefore);
             bool tessChanged = shaderChanged && MitToonShaderGUI.IsTessShader(proxy.shader) != MitToonShaderGUI.IsTessShader(shaderBefore);
+            bool liteChanged = shaderChanged && MitToonShaderGUI.IsLiteShader(proxy.shader) != MitToonShaderGUI.IsLiteShader(shaderBefore);
             bool modeChanged = changed.Contains("_RenderMode");
             foreach (var m in targets)
             {
@@ -307,12 +308,13 @@ namespace MitToon.Editor
                             break;
                     }
                 }
-                if (outlineChanged || tessChanged || modeChanged)
+                if (outlineChanged || tessChanged || modeChanged || liteChanged)
                 {
                     bool outline = outlineChanged ? MitToonShaderGUI.IsOutlineShader(proxy.shader) : MitToonShaderGUI.IsOutlineShader(m.shader);
                     bool tess = tessChanged ? MitToonShaderGUI.IsTessShader(proxy.shader) : MitToonShaderGUI.IsTessShader(m.shader);
                     bool two = m.HasProperty("_RenderMode") && MitToonShaderGUI.IsTwoPassMode(Mathf.RoundToInt(m.GetFloat("_RenderMode")));
-                    var s = Shader.Find(MitToonShaderGUI.ShaderNameFor(outline, two, tess));
+                    bool lite = liteChanged ? MitToonShaderGUI.IsLiteShader(proxy.shader) : MitToonShaderGUI.IsLiteShader(m.shader);
+                    var s = Shader.Find(MitToonShaderGUI.ShaderNameFor(outline, two, tess && !lite, lite));
                     int q = m.renderQueue;
                     if (s != null && s != m.shader) { m.shader = s; m.renderQueue = q; }
                 }

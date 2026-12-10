@@ -16,16 +16,35 @@ namespace MitToon.Editor
         public const string TwoPassShaderName = "MitToon/MitToon TwoPass";
         public const string OutlineTwoPassShaderName = "MitToon/MitToon Outline TwoPass";
         public const string TessSuffix = " Tessellation";
-        public static bool IsOutlineShader(Shader s) => s != null && s.name.StartsWith("MitToon/MitToon Outline");
+        // Lite: a lilToon-like feature set, no feature keywords (all Lite materials share one set of programs)
+        public const string LiteShaderName = "MitToon/MitToon Lite";
+        public const string LiteOutlineShaderName = "MitToon/MitToon Lite Outline";
+        public static bool IsLiteShader(Shader s) => s != null && s.name.StartsWith(LiteShaderName);
+        public static bool IsOutlineShader(Shader s) => s != null && (s.name.StartsWith("MitToon/MitToon Outline") || s.name == LiteOutlineShaderName);
         public static bool IsTessShader(Shader s) => s != null && s.name.StartsWith("MitToon/") && s.name.EndsWith(TessSuffix);
         public static bool IsTwoPassMode(int mode) => mode == 5 || mode == 6;
-        public static string ShaderNameFor(bool outline, bool twoPass, bool tess = false) =>
-            (outline ? (twoPass ? OutlineTwoPassShaderName : OutlineShaderName) : (twoPass ? TwoPassShaderName : BaseShaderName)) + (tess ? TessSuffix : "");
+        public static string ShaderNameFor(bool outline, bool twoPass, bool tess = false, bool lite = false) =>
+            lite ? (outline ? LiteOutlineShaderName : LiteShaderName) : (outline ? (twoPass ? OutlineTwoPassShaderName : OutlineShaderName) : (twoPass ? TwoPassShaderName : BaseShaderName)) + (tess ? TessSuffix : "");
         public static readonly string[] AllShaderNames =
         {
             BaseShaderName, OutlineShaderName, TwoPassShaderName, OutlineTwoPassShaderName,
             BaseShaderName + TessSuffix, OutlineShaderName + TessSuffix, TwoPassShaderName + TessSuffix, OutlineTwoPassShaderName + TessSuffix,
+            LiteShaderName, LiteOutlineShaderName,
         };
+        // the modules a Lite material shows (everything else is compiled out of Lite)
+        static readonly HashSet<string> LiteModules = new HashSet<string>
+        {
+            "base", "main", "normal", "shadow", "lighting", "lightvolumes", "matcap", "rimgroup", "rim", "emissiongroup", "emission",
+            "backface", "outline", "advanced", "maskpaint",
+        };
+        static bool liteMode;
+        // settings inside the Lite modules that Lite compiles out (constants there)
+        static readonly HashSet<string> LiteHiddenProps = new HashSet<string>
+        {
+            "_ShadowModel", "_RimModel", "_HDRPShading", "_HDRPMixDiffuse", "_HDRPMixSpecular", "_CompatShading", "_UseBump2", "_UseMatCapBump",
+            "_UseMatCap2", "_UseRim2", "_UseRim3", "_UseEmission2", "_UseEmission3", "_UseEmission4",
+        };
+        static readonly HashSet<string> LiteHiddenCategories = new HashSet<string> { "Depth Light", "Surface", "Effects", "Shape & Motion", "Finishing" };
         // read from package.json, so the inspector always shows the installed release
         static string version;
         public static string Version
@@ -135,6 +154,7 @@ namespace MitToon.Editor
         bool Show(MaterialProperty p)
         {
             if (p == null) return false;
+            if (liteMode && LiteHiddenProps.Contains(p.name)) return false;
             if (collecting) { Register(p.name); return false; }
             return !Searching || ShowAll || Matches(p);
         }
@@ -220,6 +240,7 @@ namespace MitToon.Editor
         void Category(string jp, string en)
         {
             if (collecting || Searching) return;
+            if (liteMode && LiteHiddenCategories.Contains(en)) return;
             EditorGUILayout.Space(8);
             var r = GUILayoutUtility.GetRect(16, 18, GUILayout.ExpandWidth(true));
             GUI.Label(r, T(jp, en), categoryStyle);
@@ -230,6 +251,7 @@ namespace MitToon.Editor
         bool Module(string id, string jp, string en, string toggle = null, bool sub = false, bool defaultOpen = false,
                     Func<bool> customGet = null, Action<bool> customSet = null)
         {
+            if (liteMode && !LiteModules.Contains(id)) return false;
             if (collecting)
             {
                 stack.Add(id);
@@ -457,9 +479,11 @@ namespace MitToon.Editor
             InitStyles();
 
             bool fake = IsFakeShadow(mat);
-            if (sectionProps == null || sectionsFake != fake)
+            liteMode = IsLiteShader(mat.shader);
+            int sectionsMode = (fake ? 1 : 0) + (liteMode ? 2 : 0);
+            if (sectionProps == null || sectionsFake != sectionsMode)
             {
-                sectionsFake = fake;
+                sectionsFake = sectionsMode;
                 sectionProps = new Dictionary<string, List<string>>();
                 collecting = true;
                 try { DrawAll(mat); }
@@ -472,7 +496,7 @@ namespace MitToon.Editor
             DrawFooter(fake);
         }
 
-        static bool sectionsFake;
+        static int sectionsFake = -1;
         static bool IsFakeShadow(Material m) => m != null && m.shader != null && m.shader.name == MitToonCompatConverter.FakeShadowShaderName;
 
         // the fake shadow material shares this inspector with its own short list of modules
@@ -774,7 +798,7 @@ namespace MitToon.Editor
         static void SwitchShader(Material m, bool outline)
         {
             bool two = m.HasProperty("_RenderMode") && IsTwoPassMode(Mathf.RoundToInt(m.GetFloat("_RenderMode")));
-            var sh = Shader.Find(ShaderNameFor(outline, two, IsTessShader(m.shader)));
+            var sh = Shader.Find(ShaderNameFor(outline, two, IsTessShader(m.shader), IsLiteShader(m.shader)));
             if (sh == null || m.shader == sh) return;
             int q = m.renderQueue;
             m.shader = sh;
@@ -792,8 +816,25 @@ namespace MitToon.Editor
             {
                 int q = m.renderQueue;
                 bool two = m.HasProperty("_RenderMode") && IsTwoPassMode(Mathf.RoundToInt(m.GetFloat("_RenderMode")));
-                var s2 = Shader.Find(ShaderNameFor(on, two, IsTessShader(m.shader)));
+                var s2 = Shader.Find(ShaderNameFor(on, two, IsTessShader(m.shader), IsLiteShader(m.shader)));
                 m.shader = s2 != null ? s2 : sh;
+                m.renderQueue = q;
+                SyncKeywords(m);
+            }
+            GUIUtility.ExitGUI();
+        }
+
+        void SetLite(bool on)
+        {
+            var targets = me.targets.Cast<Material>().ToArray();
+            Undo.RecordObjects(targets, "Toggle Lite");
+            foreach (var m in targets)
+            {
+                int q = m.renderQueue;
+                bool two = m.HasProperty("_RenderMode") && IsTwoPassMode(Mathf.RoundToInt(m.GetFloat("_RenderMode")));
+                var s2 = Shader.Find(ShaderNameFor(IsOutlineShader(m.shader), two, false, on));
+                if (s2 == null) continue;
+                m.shader = s2;
                 m.renderQueue = q;
                 SyncKeywords(m);
             }
@@ -965,6 +1006,17 @@ namespace MitToon.Editor
                     Info("2パス: 裏面を先に描いてから表面を描きます。髪の毛先、スカート、レースなど自分自身と重なる半透明がきれいに重なります (描画コストは約 2 倍)。",
                          "2 pass: back faces first, then front faces. Self-overlapping transparency such as hair tips, skirts and lace sorts correctly (about 2x cost).", MessageType.None);
             }
+            if (!collecting && !Searching)
+            {
+                bool lite = IsLiteShader(mat.shader);
+                EditorGUI.BeginChangeCheck();
+                bool nl = EditorGUILayout.Toggle(new GUIContent(T("軽量版 (Lite)", "Lite"),
+                    T("機能を lilToon 程度に絞った軽量版にします。読み込みと描画が軽くなります。", "A lighter version with a lilToon-like feature set: loads and draws faster.")), lite);
+                if (EditorGUI.EndChangeCheck()) SetLite(nl);
+                if (lite)
+                    Info("Lite: メイン色 / 透過 / ノーマルマップ / 影 / ライティング / ライトボリューム / マットキャップ / リム / 発光 / 裏面 / アウトラインが使えます。ほかの機能は含まれません。2パス半透明は 1パスで描きます。",
+                         "Lite: main color, transparency, normal map, shadow, lighting, light volumes, MatCap, rim, emission, backface and outline. Other features are not included. 2 pass transparency draws as 1 pass.", MessageType.None);
+            }
             Prop("_Cull");
             Prop("_ToonAmount");
             if (!collecting && !Searching)
@@ -1043,7 +1095,7 @@ namespace MitToon.Editor
         {
             if (!Module("shadow", "影 (トゥーン)", "Toon Shadow", null, false, true)) return;
             ModeRow();
-            if (When(MitModel))
+            if (When(MitModel) && !liteMode)
             {
                 Prop("_ShadowModel");
                 if (!Searching && Mathf.RoundToInt(F("_ShadowModel")) == 2)
@@ -1119,15 +1171,16 @@ namespace MitToon.Editor
             EndModule();
         }
 
-        bool Compat { get { var p = P("_CompatShading"); return p != null && p.floatValue > 0.5f; } }
+        bool Compat { get { if (liteMode) return false; var p = P("_CompatShading"); return p != null && p.floatValue > 0.5f; } }
         // the MitToon model can take only its shadow (lilToon / HDRP) or only its rim lights (lilToon) from another model
-        bool MitModel => !Compat && F("_HDRPShading") < 0.5f;
-        bool ShadowLil => MitModel && Mathf.RoundToInt(F("_ShadowModel")) == 1;
-        bool RimLil => MitModel && Mathf.RoundToInt(F("_RimModel")) == 1;
+        bool MitModel => liteMode || (!Compat && F("_HDRPShading") < 0.5f);
+        bool ShadowLil => !liteMode && MitModel && Mathf.RoundToInt(F("_ShadowModel")) == 1;
+        bool RimLil => !liteMode && MitModel && Mathf.RoundToInt(F("_RimModel")) == 1;
 
         // the shading model is one switch for the whole material, shown at the top of every section it changes
         void ModeRow()
         {
+            if (liteMode) return;   // Lite: the MitToon model only
             var p = P("_CompatShading");
             if (!Show(p)) return;
             var pu = P("_HDRPShading");
