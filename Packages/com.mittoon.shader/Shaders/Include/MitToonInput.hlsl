@@ -262,12 +262,12 @@ CBUFFER_END
 // set globally by the VRChat client (0 = normal view)
 float _VRChatMirrorMode;
 float _VRChatCameraMode;
-// the HDRP shading model: its code only in the variants that use it (a keyword; with a uniform branch alone every variant
-// compiled it, a quarter of the compile time of a typical material)
+// Keep the serialized property and keyword. Both legacy value 1 and preview
+// value 2 select Realistic. No extra shading model or variant is needed.
 #if defined(_LUMI_HDRPSHADING)
-    #define LUMI_HDRP_MODEL (_HDRPShading > 0.5)
+    #define LUMI_REALISTIC (_HDRPShading > 0.5)
 #else
-    #define LUMI_HDRP_MODEL false
+    #define LUMI_REALISTIC false
 #endif
 // the avatar's scale at this pixel (see LumiVertexScale; set by LumiBuildInput): lengths in m / cm are multiplied by it
 static float lumiAvatarScale = 1.0;

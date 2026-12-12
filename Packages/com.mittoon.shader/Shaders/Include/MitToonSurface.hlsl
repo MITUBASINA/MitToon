@@ -434,10 +434,14 @@ LumiSurface LumiInitSurface(LumiInputData d)
     float metallic = _Metallic, smooth = _Smoothness, ao = 1;
     if (_PBRMapMode < 0.5)
     {
-        metallic *= LUMI_SAMPLE(_MetallicMap, LUMI_TF(_MetallicMap, uv)).r;
-        float sm = LUMI_SAMPLE(_SmoothnessMap, LUMI_TF(_SmoothnessMap, uv)).r;
-        smooth *= _SmoothnessIsRoughness > 0.5 ? 1.0 - sm : sm;
-        ao = LUMI_SAMPLE(_OcclusionMap, LUMI_TF(_OcclusionMap, uv)).g;
+        // Uniform gates: a zero scale discards this channel, including after wetness.
+        [branch] if (_Metallic != 0) metallic *= LUMI_SAMPLE(_MetallicMap, LUMI_TF(_MetallicMap, uv)).r;
+        [branch] if (_Smoothness != 0)
+        {
+            float sm = LUMI_SAMPLE(_SmoothnessMap, LUMI_TF(_SmoothnessMap, uv)).r;
+            smooth *= _SmoothnessIsRoughness > 0.5 ? 1.0 - sm : sm;
+        }
+        [branch] if (_OcclusionStrength != 0) ao = LUMI_SAMPLE(_OcclusionMap, LUMI_TF(_OcclusionMap, uv)).g;
     }
     else
     {
@@ -446,10 +450,13 @@ LumiSurface LumiInitSurface(LumiInputData d)
         else                   { ao = m.r; smooth *= 1.0 - m.g; metallic *= m.b; } // packed ORM
     }
     // wetness: porous darkening + glossier surface
-    float wet = _Wetness * LUMI_SAMPLE(_WetnessMask, LUMI_TF(_WetnessMask, uv)).r;
-    s.albedo *= lerp(1.0, 0.55 + 0.25 * s.albedo, wet * (1.0 - saturate(metallic)));
-    smooth = lerp(smooth, max(smooth, 0.93), wet);
-    ao = lerp(ao, 1.0, wet * 0.3);
+    [branch] if (_Wetness != 0)
+    {
+        float wet = _Wetness * LUMI_SAMPLE(_WetnessMask, LUMI_TF(_WetnessMask, uv)).r;
+        s.albedo *= lerp(1.0, 0.55 + 0.25 * s.albedo, wet * (1.0 - saturate(metallic)));
+        smooth = lerp(smooth, max(smooth, 0.93), wet);
+        ao = lerp(ao, 1.0, wet * 0.3);
+    }
     s.metallic = saturate(metallic);
     s.perceptualRough = clamp(1.0 - smooth, 0.02, 1.0);
     float a = s.perceptualRough * s.perceptualRough;

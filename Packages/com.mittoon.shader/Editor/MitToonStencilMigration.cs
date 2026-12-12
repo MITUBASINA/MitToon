@@ -2,8 +2,8 @@
 // made with an older version):
 // - 1.1.4 split the stencil into normal / outline / transparent (like lilToon). Before that the outline and the
 //   transparent back faces used the normal stencil, so materials saved with a stencil get it copied once.
-// - the URP shading model was replaced by the HDRP one: saved URP values (model on, mix amounts) move to the HDRP
-//   properties once and the old entries are removed (also gives the HDRP keyword).
+// - saved URP values (model on, mix amounts) move to the physical
+//   properties once and the old entries are removed (also sets the Realistic keyword).
 // - the pseudo ray tracing was removed: materials on the "MitToon RayTrace" shader (now missing) go to MitToon.
 using System.IO;
 using System.Linq;
@@ -65,7 +65,7 @@ namespace MitToon.Editor
                 // only materials that need it change; the rest keep their file untouched
                 bool stencil = m.HasProperty("_StencilSplit") && m.GetFloat("_StencilSplit") < 0.5f
                     && !(m.GetFloat("_StencilComp") == 8 && m.GetFloat("_StencilPass") == 0 && m.GetFloat("_StencilFail") == 0 && m.GetFloat("_StencilZFail") == 0);
-                bool urp = MoveURPToHDRP(m) || (m.HasProperty("_HDRPShading") && m.GetFloat("_HDRPShading") > 0.5f && !m.IsKeywordEnabled("_LUMI_HDRPSHADING"));
+                bool urp = MoveURPToRealistic(m) || (m.HasProperty("_HDRPShading") && m.GetFloat("_HDRPShading") > 0.5f && !m.IsKeywordEnabled("_LUMI_HDRPSHADING"));
                 bool rt = m.IsKeywordEnabled("_LUMI_RAYTRACE");
                 if (!stencil && !urp && !rt && !moved) continue;
                 if (stencil) { MitToonShaderGUI.MigrateStencilSplit(m); n++; }
@@ -76,13 +76,13 @@ namespace MitToon.Editor
             }
             if (n + nu + nr > 0) AssetDatabase.SaveAssets();
             if (n > 0) Debug.Log($"MitToon: copied the stencil to the outline / transparent stencil on {n} material(s).");
-            if (nu > 0) Debug.Log($"MitToon: moved the URP shading settings to the HDRP shading model on {nu} material(s).");
+            if (nu > 0) Debug.Log($"MitToon: moved the URP shading settings to the Realistic shading model on {nu} material(s).");
             if (nr > 0) Debug.Log($"MitToon: the pseudo ray tracing was removed; moved {nr} material(s) from the RayTrace shader to MitToon/MitToon.");
             return n + nu + nr;
         }
 
-        // the old URP entries: model on -> HDRP on, mix amounts -> HDRP mix amounts; the entries are removed afterwards
-        static bool MoveURPToHDRP(Material m)
+        // the old URP entries: model on -> Realistic on, mix amounts -> physical mix amounts; the entries are removed afterwards
+        static bool MoveURPToRealistic(Material m)
         {
             var so = new SerializedObject(m);
             var floats = so.FindProperty("m_SavedProperties.m_Floats");

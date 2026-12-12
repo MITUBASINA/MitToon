@@ -151,11 +151,11 @@ Shader "MitToon/MitToon Lite Outline"
         _ShadowAOShift ("AO で影の境界を動かす|AO Shifts Border", Range(0, 1)) = 0.5
         // ---------- lilToon mode ----------
         [Toggle(_LUMI_COMPAT)] _CompatShading ("lilToon モード|lilToon Mode", Float) = 0
-        [ToggleUI] _HDRPShading ("HDRP ライティング (物理ベース)|HDRP Lighting (physically based)", Float) = 0
-        [Enum(MitToon, 0, lilToon, 1, HDRP, 2)] _ShadowModel ("影の方式|Shadow Model", Float) = 0
+        [ToggleUI] _HDRPShading ("リアル (自然な陰影)|Realistic", Float) = 0
+        [Enum(MitToon, 0, lilToon, 1, Realistic, 2)] _ShadowModel ("影の方式|Shadow Model", Float) = 0
         [Enum(MitToon, 0, lilToon, 1)] _RimModel ("リムライトの方式|Rim Light Model", Float) = 0
-        _HDRPMixDiffuse ("HDRP の陰影を混ぜる (自然な立体感)|Mix HDRP Shading (natural volume)", Range(0, 1)) = 0
-        _HDRPMixSpecular ("HDRP のハイライトと映り込みを混ぜる|Mix HDRP Highlights and Reflections", Range(0, 1)) = 0
+        _HDRPMixDiffuse ("物理ベースの陰影を混ぜる|Mix Physical Shading", Range(0, 1)) = 0
+        _HDRPMixSpecular ("物理ベースのハイライトと映り込みを混ぜる|Mix Physical Highlights and Reflections", Range(0, 1)) = 0
         _Shadow3rdColor ("3影の色|3rd Shadow Color", Color) = (0, 0, 0, 0)
         _Shadow3rdColorTex ("3影テクスチャ|3rd Shadow Texture", 2D) = "black" {}
         _Shadow3rdBorder ("3影の境界|3rd Border", Range(0, 1)) = 0.25
@@ -254,7 +254,7 @@ Shader "MitToon/MitToon Lite Outline"
         _SSAODirect ("直接光にも適用|Apply to Direct Light", Range(0, 1)) = 0.3
         _SSAOColor ("遮蔽色 (カラー AO)|Occlusion Color", Color) = (0.12, 0.06, 0.06, 1)
         _SSAOMaxDistance ("有効距離 (m)|Max Distance (m)", Range(1, 50)) = 12
-        [Enum(Hemisphere (standard),1,Horizon,0)] _SSAOMethod ("方式|Method", Float) = 1
+        [Enum(Hemisphere (standard),1,Horizon,0,Smooth,2)] _SSAOMethod ("方式|Method", Float) = 1
         _SSAOSoftness ("やわらかさ|Softness", Range(0, 1)) = 0.35
         _SSAOThickness ("厚み (手前の物を遮蔽とみなす範囲)|Thickness", Range(0.1, 4)) = 1
         _SSAOFalloff ("距離減衰の開始位置 (1 = 減衰なし)|Falloff Start (1 = none)", Range(0, 1)) = 1
@@ -1261,12 +1261,12 @@ static const float _UseEdgeTint = 0.0;
 // set globally by the VRChat client (0 = normal view)
 float _VRChatMirrorMode;
 float _VRChatCameraMode;
-// the HDRP shading model: its code only in the variants that use it (a keyword; with a uniform branch alone every variant
-// compiled it, a quarter of the compile time of a typical material)
+// Keep the serialized property and keyword. Both legacy value 1 and preview
+// value 2 select Realistic. No extra shading model or variant is needed.
 #if defined(_LUMI_HDRPSHADING)
-    #define LUMI_HDRP_MODEL (_HDRPShading > 0.5)
+    #define LUMI_REALISTIC (_HDRPShading > 0.5)
 #else
-    #define LUMI_HDRP_MODEL false
+    #define LUMI_REALISTIC false
 #endif
 // the avatar's scale at this pixel (see LumiVertexScale; set by LumiBuildInput): lengths in m / cm are multiplied by it
 static float lumiAvatarScale = 1.0;
@@ -1619,12 +1619,12 @@ static const float _UseEdgeTint = 0.0;
 // set globally by the VRChat client (0 = normal view)
 float _VRChatMirrorMode;
 float _VRChatCameraMode;
-// the HDRP shading model: its code only in the variants that use it (a keyword; with a uniform branch alone every variant
-// compiled it, a quarter of the compile time of a typical material)
+// Keep the serialized property and keyword. Both legacy value 1 and preview
+// value 2 select Realistic. No extra shading model or variant is needed.
 #if defined(_LUMI_HDRPSHADING)
-    #define LUMI_HDRP_MODEL (_HDRPShading > 0.5)
+    #define LUMI_REALISTIC (_HDRPShading > 0.5)
 #else
-    #define LUMI_HDRP_MODEL false
+    #define LUMI_REALISTIC false
 #endif
 // the avatar's scale at this pixel (see LumiVertexScale; set by LumiBuildInput): lengths in m / cm are multiplied by it
 static float lumiAvatarScale = 1.0;
@@ -1974,12 +1974,12 @@ static const float _UseEdgeTint = 0.0;
 // set globally by the VRChat client (0 = normal view)
 float _VRChatMirrorMode;
 float _VRChatCameraMode;
-// the HDRP shading model: its code only in the variants that use it (a keyword; with a uniform branch alone every variant
-// compiled it, a quarter of the compile time of a typical material)
+// Keep the serialized property and keyword. Both legacy value 1 and preview
+// value 2 select Realistic. No extra shading model or variant is needed.
 #if defined(_LUMI_HDRPSHADING)
-    #define LUMI_HDRP_MODEL (_HDRPShading > 0.5)
+    #define LUMI_REALISTIC (_HDRPShading > 0.5)
 #else
-    #define LUMI_HDRP_MODEL false
+    #define LUMI_REALISTIC false
 #endif
 // the avatar's scale at this pixel (see LumiVertexScale; set by LumiBuildInput): lengths in m / cm are multiplied by it
 static float lumiAvatarScale = 1.0;
@@ -2345,12 +2345,12 @@ static const float _UseEdgeTint = 0.0;
 // set globally by the VRChat client (0 = normal view)
 float _VRChatMirrorMode;
 float _VRChatCameraMode;
-// the HDRP shading model: its code only in the variants that use it (a keyword; with a uniform branch alone every variant
-// compiled it, a quarter of the compile time of a typical material)
+// Keep the serialized property and keyword. Both legacy value 1 and preview
+// value 2 select Realistic. No extra shading model or variant is needed.
 #if defined(_LUMI_HDRPSHADING)
-    #define LUMI_HDRP_MODEL (_HDRPShading > 0.5)
+    #define LUMI_REALISTIC (_HDRPShading > 0.5)
 #else
-    #define LUMI_HDRP_MODEL false
+    #define LUMI_REALISTIC false
 #endif
 // the avatar's scale at this pixel (see LumiVertexScale; set by LumiBuildInput): lengths in m / cm are multiplied by it
 static float lumiAvatarScale = 1.0;
@@ -2694,12 +2694,12 @@ static const float _UseEdgeTint = 0.0;
 // set globally by the VRChat client (0 = normal view)
 float _VRChatMirrorMode;
 float _VRChatCameraMode;
-// the HDRP shading model: its code only in the variants that use it (a keyword; with a uniform branch alone every variant
-// compiled it, a quarter of the compile time of a typical material)
+// Keep the serialized property and keyword. Both legacy value 1 and preview
+// value 2 select Realistic. No extra shading model or variant is needed.
 #if defined(_LUMI_HDRPSHADING)
-    #define LUMI_HDRP_MODEL (_HDRPShading > 0.5)
+    #define LUMI_REALISTIC (_HDRPShading > 0.5)
 #else
-    #define LUMI_HDRP_MODEL false
+    #define LUMI_REALISTIC false
 #endif
 // the avatar's scale at this pixel (see LumiVertexScale; set by LumiBuildInput): lengths in m / cm are multiplied by it
 static float lumiAvatarScale = 1.0;
