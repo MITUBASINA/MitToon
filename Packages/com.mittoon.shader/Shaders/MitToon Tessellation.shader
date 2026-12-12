@@ -150,11 +150,11 @@ Shader "MitToon/MitToon Tessellation"
         _ShadowAOShift ("AO で影の境界を動かす|AO Shifts Border", Range(0, 1)) = 0.5
         // ---------- lilToon mode ----------
         [Toggle(_LUMI_COMPAT)] _CompatShading ("lilToon モード|lilToon Mode", Float) = 0
-        [Enum(Off,0,HDRP,1,Realistic,2)] _HDRPShading ("物理ベースの計算方式|Physical Shading Model", Float) = 0
-        [Enum(MitToon, 0, lilToon, 1, HDRP, 2)] _ShadowModel ("影の方式|Shadow Model", Float) = 0
+        [ToggleUI] _HDRPShading ("リアル (自然な陰影)|Realistic", Float) = 0
+        [Enum(MitToon, 0, lilToon, 1, Realistic, 2)] _ShadowModel ("影の方式|Shadow Model", Float) = 0
         [Enum(MitToon, 0, lilToon, 1)] _RimModel ("リムライトの方式|Rim Light Model", Float) = 0
-        _HDRPMixDiffuse ("HDRP の陰影を混ぜる (自然な立体感)|Mix HDRP Shading (natural volume)", Range(0, 1)) = 0
-        _HDRPMixSpecular ("HDRP のハイライトと映り込みを混ぜる|Mix HDRP Highlights and Reflections", Range(0, 1)) = 0
+        _HDRPMixDiffuse ("物理ベースの陰影を混ぜる|Mix Physical Shading", Range(0, 1)) = 0
+        _HDRPMixSpecular ("物理ベースのハイライトと映り込みを混ぜる|Mix Physical Highlights and Reflections", Range(0, 1)) = 0
         _Shadow3rdColor ("3影の色|3rd Shadow Color", Color) = (0, 0, 0, 0)
         _Shadow3rdColorTex ("3影テクスチャ|3rd Shadow Texture", 2D) = "black" {}
         _Shadow3rdBorder ("3影の境界|3rd Border", Range(0, 1)) = 0.25
