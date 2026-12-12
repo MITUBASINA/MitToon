@@ -265,9 +265,12 @@ float _VRChatCameraMode;
 // the HDRP shading model: its code only in the variants that use it (a keyword; with a uniform branch alone every variant
 // compiled it, a quarter of the compile time of a typical material)
 #if defined(_LUMI_HDRPSHADING)
+    // Both physical modes share a local keyword. Values 0 and 1 retain the original behaviour.
     #define LUMI_HDRP_MODEL (_HDRPShading > 0.5)
+    #define LUMI_REALISTIC (_HDRPShading > 1.5)
 #else
     #define LUMI_HDRP_MODEL false
+    #define LUMI_REALISTIC false
 #endif
 // the avatar's scale at this pixel (see LumiVertexScale; set by LumiBuildInput): lengths in m / cm are multiplied by it
 static float lumiAvatarScale = 1.0;

@@ -214,6 +214,7 @@ float3 LumiVertexLights(float3 posWS, float3 N)
         lc = lerp(lc, LumiLuminance(lc).xxx, _AddLightMonochrome);
         lc *= min(1.0, _AddLightMaxLimit / max(LumiLuminance(lc), 1e-4));
         float NoL = dot(N, toL * rsqrt(d2));
+        if (LUMI_REALISTIC) { sum += lc * saturate(NoL); continue; }
         NoL = lerp(NoL, NoL * 0.5 + 0.5, _AddLightPassthrough);
         if (_LightMapMode > 2.5 && _LightMapMode < 3.5) NoL = 1;
         float lit = lerp(1.0, smoothstep(_ShadowBorder - bw, _ShadowBorder + bw, NoL * 0.5 + 0.5), _ShadowStrength);

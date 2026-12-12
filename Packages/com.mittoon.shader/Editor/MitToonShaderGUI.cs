@@ -1018,8 +1018,8 @@ namespace MitToon.Editor
                          "Lite: main color, transparency, normal map, shadow, lighting, light volumes, MatCap, rim, emission, backface and outline. Other features are not included. 2 pass transparency draws as 1 pass.", MessageType.None);
             }
             Prop("_Cull");
-            Prop("_ToonAmount");
-            if (!collecting && !Searching)
+            if (When(!Realistic)) Prop("_ToonAmount");
+            if (!Realistic && !collecting && !Searching)
                 EditorGUILayout.LabelField(" ", T("← リアル (PBR)        トゥーン (アニメ) →", "<- Realistic (PBR)          Toon (anime) ->"), EditorStyles.centeredGreyMiniLabel);
             EndModule();
         }
@@ -1135,7 +1135,7 @@ namespace MitToon.Editor
             if (compat && !Searching)
                 Info("lilToon 方式では、上の「1影で落ち影を受ける」「2影で落ち影を受ける」を上げると落ち影が出ます (lilToon と同じ)。接触影、SSAO、目の影除け、高品質な影もこの方式で使えます。",
                      "In the lilToon model, raise \"1st / 2nd Receive Shadow\" above to show cast shadows (as in lilToon). Contact shadows, SSAO, the eye shadow guard and soft shadows (PCSS) work in this model too.", MessageType.None);
-            if (F("_HDRPShading") > 0.5f && !Searching)
+            if (!Realistic && F("_HDRPShading") > 0.5f && !Searching)
                 Info("HDRP 方式では影の色は使われず、落ち影は物理ベースで暗くなります (強さは「落ち影を受ける」)。「トゥーン度」を上げると 1影の境界とぼかしで陰影が段になります (0 で HDRP と同じ)。接触影、SSAO、目の影除け、高品質な影もこの方式で使えます。",
                      "In the HDRP model the shadow colours and borders are not used; cast shadows darken physically (strength: Receive Shadow). Contact shadows, SSAO, the eye shadow guard and soft shadows (PCSS) work in this model too.", MessageType.None);
             Sub("AO / マスク", "AO / Masks");
@@ -1173,6 +1173,7 @@ namespace MitToon.Editor
 
         bool Compat { get { if (liteMode) return false; var p = P("_CompatShading"); return p != null && p.floatValue > 0.5f; } }
         // the MitToon model can take only its shadow (lilToon / HDRP) or only its rim lights (lilToon) from another model
+        bool Realistic => !liteMode && F("_HDRPShading") > 1.5f;
         bool MitModel => liteMode || (!Compat && F("_HDRPShading") < 0.5f);
         bool ShadowLil => !liteMode && MitModel && Mathf.RoundToInt(F("_ShadowModel")) == 1;
         bool RimLil => !liteMode && MitModel && Mathf.RoundToInt(F("_RimModel")) == 1;
@@ -1185,10 +1186,10 @@ namespace MitToon.Editor
             if (!Show(p)) return;
             var pu = P("_HDRPShading");
             var label = new GUIContent(T("計算方式", "Shading Model"),
-                T("影、リム、マットキャップ、逆光、ライティングで共通の切り替えです。lilToon は lilToon から移行したマテリアルの見た目をおおまかに再現します。HDRP は High Definition Render Pipeline の Lit シェーダーと同じ物理ベースのライティング (Disney 拡散 + GGX / Smith、多重散乱の補正、ライトプローブと反射プローブ、AO からの鏡面遮蔽) です。lilToon / HDRP の間は MitToon 独自の陰影や質感の機能は使われません (リムライト、オフセットリムライト、トゥーン度はどの方式でも働きます)。MitToon 方式のまま、影だけ・リムライトだけを lilToon / HDRP 式にすることもできます (「影の方式」「リムライトの方式」)。",
-                  "One switch shared by shadow, rim, matcap, backlight and lighting. lilToon roughly reproduces the look of a material migrated from lilToon. HDRP is the physically based lighting of the High Definition Render Pipeline's Lit shader (Disney diffuse + GGX / Smith, multiple scattering compensation, light probes, the reflection probe and specular occlusion from AO). MitToon's own shading and material features are skipped in lilToon / HDRP. In MitToon, only the shadow or only the rim lights can use another model (Shadow Model / Rim Light Model)."));
-            var opts = new[] { new GUIContent("MitToon"), new GUIContent("lilToon"), new GUIContent(T("HDRP (物理ベース)", "HDRP (physically based)")) };
-            int cur = pu != null && pu.floatValue > 0.5f ? 2 : (p.floatValue > 0.5f ? 1 : 0);
+                T("マテリアル全体に適用します。MitToon は影とリムを個別に選べます。lilToon は移行用、HDRP はトゥーン度を調整できる物理ベース、リアルは光の入射角に沿って滑らかに陰影を付けます。",
+                  "Applies to the entire material. MitToon offers separate shadow and rim models. Use lilToon for conversion, HDRP for physical lighting with Toon Amount, or Realistic for continuous shading."));
+            var opts = new[] { new GUIContent("MitToon"), new GUIContent("lilToon"), new GUIContent(T("HDRP (物理ベース)", "HDRP (physically based)")), new GUIContent(T("リアル (自然な陰影)", "Realistic")) };
+            int cur = Realistic ? 3 : (pu != null && pu.floatValue > 0.5f ? 2 : (p.floatValue > 0.5f ? 1 : 0));
             EditorGUI.showMixedValue = p.hasMixedValue || (pu != null && pu.hasMixedValue);
             EditorGUI.BeginChangeCheck();
             int v = EditorGUILayout.Popup(label, cur, opts);
@@ -1196,10 +1197,13 @@ namespace MitToon.Editor
             if (EditorGUI.EndChangeCheck())
             {
                 p.floatValue = v == 1 ? 1 : 0;
-                if (pu != null) pu.floatValue = v == 2 ? 1 : 0;
+                if (pu != null) pu.floatValue = v >= 2 ? v - 1 : 0;
                 foreach (var t in me.targets) SyncKeywords((Material)t);
             }
-            if (pu != null && pu.floatValue > 0.5f)
+            if (Realistic)
+                Info("光の角度と表面の粗さに応じて拡散光と反射を調整します。「PBR / 反射」のメタリック、スムースネス、反射率で質感を調整してください。トゥーン度は適用しません。",
+                     "Continuous lighting balances diffuse and reflected light by angle and roughness. Adjust Metallic, Smoothness and Reflectance under PBR / Reflection. Toon Amount is ignored.", MessageType.None);
+            else if (pu != null && pu.floatValue > 0.5f)
                 Info("HDRP の Lit シェーダーと同じ計算で光を受けます。使われるのはベースカラー、ノーマルマップ、メタリック、スムースネス、AO、発光です (トゥーンの影、ライトの明るさ制限、MitToon GI は使われません)。",
                      "Lit like the HDRP Lit shader. Uses base colour, normal map, metallic, smoothness, AO and emission (no toon shadow, light limits or MitToon GI).", MessageType.None);
             EditorGUILayout.Space(2);
