@@ -1315,6 +1315,9 @@ namespace MitToon.Editor
                 Props("_SSAOStrength", "_SSAORadius", "_SSAOColor", "_SSAOAlbedoTint");
                 Sub("品質", "Quality");
                 Prop("_SSAOMethod");
+                if (!collecting && !Searching && F("_SSAOMethod") > 1.5f)
+                    Info("なめらか (Smooth) は近くの画素で異なる位置を調べ、隙間の陰影を滑らかにします。まずはサンプル数 4、ジッター 1、ぼかし 0 をお試しください。",
+                         "Smooth interleaves samples across nearby pixels for soft contact shading. Start with 4 samples, Jitter 1 and Blur 0.", MessageType.None);
                 Props("_SSAOSamples", "_SSAOJitter");
                 Sub("形", "Shape");
                 Props("_SSAOSoftness", "_SSAOThickness", "_SSAOFalloff", "_SSAOBias", "_SSAONormalStrength");

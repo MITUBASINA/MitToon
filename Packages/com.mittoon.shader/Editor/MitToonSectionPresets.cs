@@ -150,6 +150,7 @@ namespace MitToon.Editor
                 I("品質/5 最高 (重い)", "Quality/5 Highest (heavy)", m => { F(m, "_SSAOSamples", 8); F(m, "_SSAOJitter", 1); F(m, "_SSAOMidWeight", 0.4f); F(m, "_SSAOMidScale", 1.8f); F(m, "_SSAOFarWeight", 0.3f); F(m, "_SSAOFarScale", 3.5f); }),
                 I("近中遠を分けて重ねる", "Near / mid / far layered", m => { SSAOBase(m); F(m, "_SSAORadius", 0.04f); F(m, "_SSAOStrength", 1.2f);
                     F(m, "_SSAONearWeight", 1); F(m, "_SSAOMidWeight", 0.5f); F(m, "_SSAOMidScale", 2f); F(m, "_SSAOFarWeight", 0.3f); F(m, "_SSAOFarScale", 4f); }),
+                I("なめらか (軽量・4サンプル)", "Smooth (fast, 4 samples)", m => { SSAOBase(m); F(m, "_SSAOMethod", 2); F(m, "_SSAOSamples", 4); F(m, "_SSAOJitter", 1); F(m, "_SSAORadius", 0.06f); F(m, "_SSAOStrength", 1.2f); }),
                 I("地平線方式 (面の凹みを強調)", "Horizon method (stresses creases)", m => { SSAOBase(m); F(m, "_SSAOMethod", 0); F(m, "_SSAORadius", 0.06f); F(m, "_SSAOStrength", 1.2f); F(m, "_SSAOFalloff", 0.7f); }),
             },
             ["depthshadow"] = new[]

@@ -253,7 +253,7 @@ Shader "MitToon/MitToon"
         _SSAODirect ("直接光にも適用|Apply to Direct Light", Range(0, 1)) = 0.3
         _SSAOColor ("遮蔽色 (カラー AO)|Occlusion Color", Color) = (0.12, 0.06, 0.06, 1)
         _SSAOMaxDistance ("有効距離 (m)|Max Distance (m)", Range(1, 50)) = 12
-        [Enum(Hemisphere (standard),1,Horizon,0)] _SSAOMethod ("方式|Method", Float) = 1
+        [Enum(Hemisphere (standard),1,Horizon,0,Smooth,2)] _SSAOMethod ("方式|Method", Float) = 1
         _SSAOSoftness ("やわらかさ|Softness", Range(0, 1)) = 0.35
         _SSAOThickness ("厚み (手前の物を遮蔽とみなす範囲)|Thickness", Range(0.1, 4)) = 1
         _SSAOFalloff ("距離減衰の開始位置 (1 = 減衰なし)|Falloff Start (1 = none)", Range(0, 1)) = 1
