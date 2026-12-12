@@ -16,6 +16,10 @@ MIT License です。詳しくは `Packages/com.mittoon.shader/LICENSE.md` と `
 
 X: [@MITUBASINA](https://x.com/MITUBASINA)
 
+## 開発に参加する場合
+
+コードの構成と変更のルールは [AGENTS.md](AGENTS.md) にまとめています (ChatGPT などの AI エージェントもこれを読みます)。
+
 ## リリース手順 (開発者向け)
 
 1. `Packages/com.mittoon.shader/package.json` の `version` を上げてプッシュします。
