@@ -34,7 +34,8 @@ namespace MitToon.Editor
         {
             var packCache = new Dictionary<string, Texture2D>();
             var renderers = root.GetComponentsInChildren<Renderer>(true);
-            var mats = renderers.SelectMany(r => r.sharedMaterials).Where(m => Bakeable(m) && !skip.Contains(m)).Distinct().ToList();
+            var mats = renderers.SelectMany(r => r.sharedMaterials).Where(m => m != null && !skip.Contains(m)).Distinct()
+                                .GroupBy(m => m.shader).Where(g => Bakeable(g.Key)).SelectMany(g => g);
             var map = new Dictionary<Material, Material>();
             foreach (var group in mats.GroupBy(GroupKey))
             {
@@ -69,11 +70,11 @@ namespace MitToon.Editor
             return map.Count;
         }
 
-        static bool Bakeable(Material m)
+        static bool Bakeable(Shader sh)
         {
-            if (m == null || m.shader == null || !m.shader.name.StartsWith("MitToon/")) return false;
-            if (MitToonShaderGUI.IsLiteShader(m.shader)) return false;   // Lite materials share one set of programs: baking would split it
-            string path = AssetDatabase.GetAssetPath(m.shader);
+            if (sh == null || !sh.name.StartsWith("MitToon/")) return false;
+            if (MitToonShaderGUI.IsLiteShader(sh)) return false;   // Lite materials share one set of programs: baking would split it
+            string path = AssetDatabase.GetAssetPath(sh);
             return !string.IsNullOrEmpty(path) && path.EndsWith(".shader") && File.ReadAllText(Path.GetFullPath(path)).Contains("#include \"Include/MitToonPassBIRP.hlsl\"");
         }
 
@@ -99,7 +100,7 @@ namespace MitToon.Editor
             if (!File.Exists(Path.GetFullPath(inputPath))) return null;
             var consts = Constants(group, animProps);
             if (only != null) consts = consts.Where(kv => only(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
-            var plan = pack ? PlanPacks(group) : new List<string[]>();
+            var plan = pack ? PlanPacks(group, animProps) : new List<string[]>();
             var sh = TryBake(src, path, dir, inputPath, consts, group[0], saveShader, plan);
             if (sh == null && plan.Count > 0)
             {
@@ -293,13 +294,14 @@ namespace MitToon.Editor
 
         public static bool PackCompress = true;   // tests: off to check the values exactly
 
-        static List<string[]> PlanPacks(IList<Material> group)
+        static List<string[]> PlanPacks(IList<Material> group, HashSet<string> animProps)
         {
             var res = new List<string[]>();
             var sh = group[0].shader;
             var used = MitToonBuildOptimizer.UsedTextures(sh, group[0].shaderKeywords);
             if (used == null) return res;
             var cands = PackChannel.Keys.Where(n => used.Contains(n) && sh.FindPropertyIndex(n) >= 0 &&
+                                                    (animProps == null || !animProps.Contains(n)) &&
                                                     group.All(m => m.GetTexture(n) is Texture2D t && t.dimension == TextureDimension.Tex2D))
                                         .OrderBy(n => n, StringComparer.Ordinal).ToList();
             var packs = new List<List<string>>();
@@ -371,40 +373,43 @@ namespace MitToon.Editor
         static Texture2D Pack(Texture2D[] srcs, int[] channels)
         {
             int w = srcs[0].width, h = srcs[0].height;
-            var px = new Color32[w * h];
-            for (int j = 0; j < px.Length; j++) px[j] = new Color32(255, 255, 255, 255);
-            var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
-            var read = new Texture2D(w, h, TextureFormat.RGBA32, false, true);
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, true, true) { name = "MitToonPackedMasks_" + srcs[0].name, wrapMode = srcs[0].wrapMode, filterMode = srcs[0].filterMode, anisoLevel = srcs[0].anisoLevel };
             var prev = RenderTexture.active;
+            RenderTexture rt = null;
+            Texture2D read = null;
             try
             {
+                rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+                read = new Texture2D(w, h, TextureFormat.RGBA32, false, true);
+                // Work directly in the CPU copies. ReadPixels already populated mip 0.
+                var dst = tex.GetPixelData<byte>(0);
                 for (int k = 0; k < srcs.Length; k++)
                 {
                     Graphics.Blit(srcs[k], rt);
                     RenderTexture.active = rt;
-                    read.ReadPixels(new Rect(0, 0, w, h), 0, 0);
-                    read.Apply(false);
-                    var sp = read.GetPixels32();
-                    for (int j = 0; j < px.Length; j++)
-                    {
-                        var s = sp[j];
-                        byte v = channels[k] == 0 ? s.r : channels[k] == 1 ? s.g : channels[k] == 2 ? s.b : s.a;
-                        if (k == 0) px[j].r = v; else if (k == 1) px[j].g = v; else if (k == 2) px[j].b = v; else px[j].a = v;
-                    }
+                    read.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
+                    var src = read.GetPixelData<byte>(0);
+                    for (int j = k, c = channels[k]; j < dst.Length; j += 4, c += 4)
+                        dst[j] = src[c];
                 }
+                for (int k = srcs.Length; k < 4; k++)
+                    for (int j = k; j < dst.Length; j += 4) dst[j] = 255;
+                tex.Apply(true);
+                // Two masks fit in BC5, three or four need BC7.
+                if (PackCompress && w % 4 == 0 && h % 4 == 0)
+                    EditorUtility.CompressTexture(tex, srcs.Length <= 2 ? TextureFormat.BC5 : TextureFormat.BC7, TextureCompressionQuality.Best);
+            }
+            catch
+            {
+                Object.DestroyImmediate(tex);
+                throw;
             }
             finally
             {
                 RenderTexture.active = prev;
-                RenderTexture.ReleaseTemporary(rt);
-                Object.DestroyImmediate(read);
+                if (rt != null) RenderTexture.ReleaseTemporary(rt);
+                if (read != null) Object.DestroyImmediate(read);
             }
-            var tex = new Texture2D(w, h, TextureFormat.RGBA32, true, true) { name = "MitToonPackedMasks_" + srcs[0].name, wrapMode = srcs[0].wrapMode, filterMode = srcs[0].filterMode, anisoLevel = srcs[0].anisoLevel };
-            tex.SetPixels32(px);
-            tex.Apply(true);
-            // two masks: BC5 (two channels, the quality of a single channel BC4 mask each); more: BC7
-            if (PackCompress && w % 4 == 0 && h % 4 == 0)
-                EditorUtility.CompressTexture(tex, srcs.Length <= 2 ? TextureFormat.BC5 : TextureFormat.BC7, TextureCompressionQuality.Best);
             return tex;
         }
 
@@ -438,7 +443,10 @@ namespace MitToon.Editor
                     }
                 }
                 var v = Value(group[0]);
-                if (group.Skip(1).All(m => Value(m) == v)) res[name] = v;
+                // Vector4.operator == is approximate and can collapse distinct material settings.
+                int j = 1;
+                while (j < group.Count && Value(group[j]).Equals(v)) j++;
+                if (j == group.Count) res[name] = v;
             }
             return res;
         }

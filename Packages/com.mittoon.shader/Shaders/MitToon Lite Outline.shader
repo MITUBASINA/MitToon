@@ -297,7 +297,7 @@ Shader "MitToon/MitToon Lite Outline"
         _ContactShadowMask ("受ける側のマスク (R, 黒 = 影なし)|Receive Mask (R, black = none)", 2D) = "white" {}
         _ContactShadowMaskStrength ("マスクの強さ|Mask Strength", Range(0, 1)) = 1
         _NoiseBlur ("ぼかし (ピクセル, GrabPass)|Blur (pixels, GrabPass)", Range(0, 16)) = 0
-        [Enum(16,16,8,8)] _NoiseBlurSamples ("ぼかしのサンプル数 (8 = 軽量)|Blur Samples (8 = light)", Float) = 16
+        [Enum(High,16,Low,8)] _NoiseBlurSamples ("ぼかしのサンプル数 (8 = 軽量)|Blur Samples (8 = light)", Float) = 16
         _NoiseBlurDistance ("ぼかしを止める距離 (m, 0 = 常に使う)|Blur Off Distance (m, 0 = always)", Range(0, 30)) = 0
 
         // ---------- SSS / Backlight ----------

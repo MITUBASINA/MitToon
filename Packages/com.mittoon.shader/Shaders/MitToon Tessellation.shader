@@ -296,7 +296,7 @@ Shader "MitToon/MitToon Tessellation"
         _ContactShadowMask ("受ける側のマスク (R, 黒 = 影なし)|Receive Mask (R, black = none)", 2D) = "white" {}
         _ContactShadowMaskStrength ("マスクの強さ|Mask Strength", Range(0, 1)) = 1
         _NoiseBlur ("ぼかし (ピクセル, GrabPass)|Blur (pixels, GrabPass)", Range(0, 16)) = 0
-        [Enum(16,16,8,8)] _NoiseBlurSamples ("ぼかしのサンプル数 (8 = 軽量)|Blur Samples (8 = light)", Float) = 16
+        [Enum(High,16,Low,8)] _NoiseBlurSamples ("ぼかしのサンプル数 (8 = 軽量)|Blur Samples (8 = light)", Float) = 16
         _NoiseBlurDistance ("ぼかしを止める距離 (m, 0 = 常に使う)|Blur Off Distance (m, 0 = always)", Range(0, 30)) = 0
 
         // ---------- SSS / Backlight ----------
@@ -996,29 +996,18 @@ Shader "MitToon/MitToon Tessellation"
             #pragma shader_feature_local _LUMI_SSS
             #pragma shader_feature_local _LUMI_FACESDF
             #pragma shader_feature_local _LUMI_COMPAT
-            #pragma shader_feature_local _LUMI_BACKLIGHT
-            #pragma shader_feature_local _LUMI_ANISO
-            #pragma shader_feature_local _LUMI_SHEEN
-            #pragma shader_feature_local _LUMI_CLEARCOAT
             #pragma shader_feature_local _LUMI_RIM
-            #pragma shader_feature_local _LUMI_MATCAP
-            #pragma shader_feature_local _LUMI_GLITTER
             #pragma shader_feature_local _LUMI_EMISSION
             #pragma shader_feature_local _LUMI_AUDIOLINK
             #pragma shader_feature_local _LUMI_DISSOLVE
             #pragma shader_feature_local _LUMI_DISTFADE
-            #pragma shader_feature_local _LUMI_TONEMAP
             #pragma shader_feature_local _LUMI_LIGHTVOLUMES
             #pragma shader_feature_local _LUMI_LV_LITE
             #pragma shader_feature_local _LUMI_SPHERENORMAL
-            #pragma shader_feature_local _LUMI_OFFSETRIM
             #pragma shader_feature_local _LUMI_CURVATURE
-            #pragma shader_feature_local _LUMI_IRIDESCENCE
             #pragma shader_feature_local _LUMI_BOUNCE
             #pragma shader_feature_local _LUMI_FILLLIGHT
             #pragma shader_feature_local _LUMI_GRADIENT
-            #pragma shader_feature_local _LUMI_HATCH
-            #pragma shader_feature_local _LUMI_ANGELRING
             #pragma shader_feature_local _LUMI_HOLOGRAM
             #pragma shader_feature_local _LUMI_DEPTHSHADOW
             #pragma shader_feature_local _LUMI_FPSMODE

@@ -59,9 +59,12 @@ static float3 lumiFlipEmis = 0;
 float LumiCutoutAlpha(float2 uv)
 {
     float a = _MainTex.SampleLevel(sampler_MainTex, uv, 0).a * _Color.a;
-    float am = _AlphaMask.SampleLevel(sampler_MainTex, LUMI_TF(_AlphaMask, uv), 0).r;
-    if (_AlphaMaskMode == 1) a = am;
-    else if (_AlphaMaskMode == 2) a *= am;
+    [branch] if (_AlphaMaskMode == 1 || _AlphaMaskMode == 2)
+    {
+        float am = _AlphaMask.SampleLevel(sampler_MainTex, LUMI_TF(_AlphaMask, uv), 0).r;
+        if (_AlphaMaskMode == 1) a = am;
+        else a *= am;
+    }
     return saturate(a + _AlphaMaskValue);
 }
 // Cutout test. Alpha To Coverage on: the alpha is turned into a one pixel wide ramp around the cutoff
@@ -339,7 +342,8 @@ LumiSurface LumiInitSurface(LumiInputData d)
         col.rgb = max(col.rgb + (col.rgb - blurC) * (_QSharpen * 1.5), 0);
     }
 #if !defined(_LUMI_COMPAT)
-    col.rgb = lerp(col.rgb, LumiApplyHSVG(col.rgb, _MainTexHSVG), LUMI_SAMPLE(_MainColorAdjustMask, LUMI_TF(_MainColorAdjustMask, uv)).r);
+    [branch] if (any(_MainTexHSVG != float4(0, 1, 1, 1)))
+        col.rgb = lerp(col.rgb, LumiApplyHSVG(col.rgb, _MainTexHSVG), LUMI_SAMPLE(_MainColorAdjustMask, LUMI_TF(_MainColorAdjustMask, uv)).r);
 #endif
     if (_UseVertexColor > 0.5) col *= d.color;
 #if !defined(_LUMI_COMPAT)   // compatible mode: applied over the lit colour instead
@@ -390,9 +394,12 @@ LumiSurface LumiInitSurface(LumiInputData d)
 #endif
 
     // ---- Alpha
-    float am = LUMI_SAMPLE(_AlphaMask, LUMI_TF(_AlphaMask, uv)).r;
-    if (_AlphaMaskMode == 1) col.a = am;
-    else if (_AlphaMaskMode == 2) col.a *= am;
+    [branch] if (_AlphaMaskMode == 1 || _AlphaMaskMode == 2)
+    {
+        float am = LUMI_SAMPLE(_AlphaMask, LUMI_TF(_AlphaMask, uv)).r;
+        if (_AlphaMaskMode == 1) col.a = am;
+        else col.a *= am;
+    }
     col.a = saturate(col.a + _AlphaMaskValue);
 #if defined(_ALPHATEST_ON)
     col.a = LumiCutoutClip(uv);

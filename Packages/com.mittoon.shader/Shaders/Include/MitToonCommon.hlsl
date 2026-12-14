@@ -38,7 +38,6 @@ float3 LumiHSV2RGB(float3 c)
 // hsvg = (hue shift, saturation mul, value mul, gamma)
 float3 LumiApplyHSVG(float3 col, float4 hsvg)
 {
-    if (all(hsvg == float4(0, 1, 1, 1))) return col;
     float3 hsv = LumiRGB2HSV(saturate(col));
     hsv.x = frac(hsv.x + hsvg.x);
     hsv.y = saturate(hsv.y * hsvg.y);

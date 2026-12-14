@@ -35,7 +35,11 @@ namespace MitToon
             if (m.IsKeywordEnabled("_LUMI_SSAO") || m.IsKeywordEnabled("_LUMI_CONTACTSHADOW") ||
                 m.IsKeywordEnabled("_LUMI_SOFTSHADOW") || m.IsKeywordEnabled("_LUMI_DEPTHSHADOW") ||
                 m.IsKeywordEnabled("_LUMI_OFFSETRIM")) return true;
-            if (m.IsKeywordEnabled("_LUMI_RIM") && m.HasProperty("_RimMode") && m.GetFloat("_RimMode") > 0.5f) return true;
+            // Lite compiles the rim directly. The ambient silhouette reads depth independently of rim 1.
+            if (m.HasProperty("_RimMode") && m.GetFloat("_RimMode") > 0.5f &&
+                (m.IsKeywordEnabled("_LUMI_RIM") || (m.HasProperty("_UseRim") && m.GetFloat("_UseRim") > 0.5f))) return true;
+            if (m.HasProperty("_RichAmbientRimMode") && m.GetFloat("_RichAmbientRimMode") > 0.5f &&
+                m.HasProperty("_RichAmbientRim") && m.GetFloat("_RichAmbientRim") > 0.001f) return true;
             return false;
         }
 
