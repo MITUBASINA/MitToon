@@ -72,7 +72,7 @@ namespace MitToon.Editor
             sProbe = RenderSettings.ambientProbe;
             sSun = RenderSettings.sun;
             if (sSun == null)
-                foreach (var l in Object.FindObjectsOfType<Light>())
+                foreach (var l in Object.FindObjectsByType<Light>(FindObjectsSortMode.InstanceID))
                     if (l.type == LightType.Directional && l.isActiveAndEnabled) { sSun = l; break; }
             if (sSun != null) { sSunEnabled = sSun.enabled; sSunColor = sSun.color; sSunIntensity = sSun.intensity; sSunRot = sSun.transform.rotation; }
             saved = true;

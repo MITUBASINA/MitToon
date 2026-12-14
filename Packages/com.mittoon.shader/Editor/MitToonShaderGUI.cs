@@ -216,7 +216,11 @@ namespace MitToon.Editor
             }
             if (Searching && !ShowAll && !Matches(p) && !Matches(e) && !sub.Any(s => Matches(P(s.Contains(":") ? s.Substring(s.IndexOf(':') + 1) : s)))) return;
 
+#if UNITY_6000_3_OR_NEWER
+            bool hasST = (p.propertyFlags & ShaderPropertyFlags.NoScaleOffset) == 0;
+#else
             bool hasST = (p.flags & MaterialProperty.PropFlags.NoScaleOffset) == 0;
+#endif
             var r = me.TexturePropertySingleLine(Label(p), p, e);
             if (!hasST && sub.Length == 0) return;
             string key = "MitToon.TexFold." + n;
@@ -2528,9 +2532,6 @@ namespace MitToon.Editor
             // plane meshes: the outline hull is drawn from both sides (no back face to draw)
             if (m.HasProperty("_OutlineCull") && m.HasProperty("_OutlinePlane"))
                 m.SetFloat("_OutlineCull", m.GetFloat("_OutlinePlane") > 0.5f ? (float)CullMode.Off : (float)CullMode.Front);
-            // clean blur: the GrabPass ("Always") only runs while Blur is on
-            if (m.HasProperty("_NoiseBlur"))
-                m.SetShaderPassEnabled("Always", IsGem(m) || (m.GetFloat("_NoiseBlur") > 0.5f && !(m.HasProperty("_CompatShading") && m.GetFloat("_CompatShading") > 0.5f)));   // Gem: its refraction grab
             foreach (var (prop, kw) in KeywordMap)
             {
                 if (!m.HasProperty(prop)) continue;
@@ -2608,6 +2609,14 @@ namespace MitToon.Editor
                     m.SetOverrideTag("RenderType", "");
                     if (reset) m.renderQueue = -1;
                     break;
+            }
+            // Match LumiFXActive, including the 0.5 boundary. Gem needs its separate refraction grab.
+            if (m.HasProperty("_NoiseBlur"))
+            {
+                bool blur = m.GetFloat("_NoiseBlur") >= 0.5f
+                            && !m.IsKeywordEnabled("_ALPHABLEND_ON") && !m.IsKeywordEnabled("_ALPHAPREMULTIPLY_ON")
+                            && !(m.HasProperty("_CompatShading") && m.GetFloat("_CompatShading") > 0.5f);
+                m.SetShaderPassEnabled("Always", IsGem(m) || blur);
             }
             // the shadow light multiplies what is drawn by the output alpha (plain lights write 1, so nothing changes)
             if (ShadowLightBlend(m))

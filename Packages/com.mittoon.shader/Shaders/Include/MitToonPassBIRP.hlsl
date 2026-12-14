@@ -416,7 +416,7 @@ float4 fragBase(v2f i, float facing : VFACE) : SV_Target
     }
     lumiFXOut.z = atten;
 #if defined(_LUMI_SOFTSHADOW)
-    atten = LumiSmoothBorder(atten, 0.5, 0.5 * max(_ShadowSmoothness, 0.01) + 0.001) * step(0.001, _ShadowSmoothness) + atten * step(_ShadowSmoothness, 0.001);
+    if (_ShadowSmoothness > 0.001) atten = LumiSmoothBorder(atten, 0.5, 0.5 * max(_ShadowSmoothness, 0.01) + 0.001);
 #endif
 
     LumiLight mainLight = LumiGetMainLight();
@@ -956,8 +956,11 @@ float4 fragShadow(v2fShadow i) : SV_Target
 #if defined(_ALPHATEST_ON) || defined(_ALPHABLEND_ON) || defined(_ALPHAPREMULTIPLY_ON) || defined(_LUMI_DISSOLVE)
     float2 uv = i.uv0 * _MainTex_ST.xy + _MainTex_ST.zw;
     float a = LUMI_SAMPLE(_MainTex, uv).a * _Color.a;
-    float am = LUMI_SAMPLE(_AlphaMask, LUMI_TF(_AlphaMask, uv)).r;
-    if (_AlphaMaskMode == 1) a = am; else if (_AlphaMaskMode == 2) a *= am;
+    [branch] if (_AlphaMaskMode == 1 || _AlphaMaskMode == 2)
+    {
+        float am = LUMI_SAMPLE(_AlphaMask, LUMI_TF(_AlphaMask, uv)).r;
+        if (_AlphaMaskMode == 1) a = am; else a *= am;
+    }
     a = saturate(a + _AlphaMaskValue);
     #if defined(_ALPHATEST_ON)
         clip(LumiCutoutAlpha(uv) - _Cutoff);

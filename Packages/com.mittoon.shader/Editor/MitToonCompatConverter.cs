@@ -99,7 +99,7 @@ namespace MitToon.Editor
         // MitToon extras that the source shader does not have: switched to neutral so they add nothing
         static readonly (string p, float v)[] Neutral =
         {
-            ("_CompatShading", 1), ("_ToonAmount", 1), ("_HybridAmount", 0),
+            ("_CompatShading", 1), ("_HDRPShading", 0), ("_ToonAmount", 1), ("_HybridAmount", 0),
             ("_RichShadowSaturation", 0), ("_RichColorDepth", 0), ("_RichShadowHue", 0), ("_QShadowComplement", 0),
             ("_RichSoftSpec", 0), ("_RichAmbientRim", 0), ("_RichGloss", 0), ("_QDeband", 0), ("_QSharpen", 0),
             ("_AutoShadowColor", 0), ("_WorldAdapt", 0), ("_FresnelAlpha", 0), ("_RefractStrength", 0),

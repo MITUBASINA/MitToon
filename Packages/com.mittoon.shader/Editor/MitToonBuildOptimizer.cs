@@ -65,17 +65,30 @@ namespace MitToon.Editor
                 $"idle passes skipped on {simplified}, merged {merged}, settings baked on {baked}, depth light removed {depthLightRemoved}";
         }
 
+        // Scope filesystem checks to one build. Standalone calls still see shader edits immediately.
+        static Dictionary<Shader, string> shaderKeys;
+
         // save: stores a new material as an asset (the build needs persistent assets); null = keep it in memory (tests)
         public static Report Process(GameObject root, Action<Material> save)
         {
+            var previous = shaderKeys;
+            shaderKeys = new Dictionary<Shader, string>();
+            try { return ProcessAvatar(root, save); }
+            finally { shaderKeys = previous; }
+        }
+
+        static Report ProcessAvatar(GameObject root, Action<Material> save)
+        {
             var rep = new Report();
             var deps = EditorUtility.CollectDependencies(new Object[] { root });
-            var animated = AnimatedMaterials(deps.OfType<AnimationClip>());
+            var animProps = new HashSet<string>();
+            var animated = AnimatedMaterials(deps.OfType<AnimationClip>(), animProps);
+            var renderers = root.GetComponentsInChildren<Renderer>(true);
 
             if (DepthLightAuto)
             {
                 var lights = root.GetComponentsInChildren<Light>(true).Where(l => l.name == MitToonDepthLightSetup.LightName).ToArray();
-                var all = deps.OfType<Material>().Concat(root.GetComponentsInChildren<Renderer>(true).SelectMany(x => x.sharedMaterials));
+                var all = deps.OfType<Material>().Concat(renderers.SelectMany(x => x.sharedMaterials));
                 if (lights.Length > 0 && !all.Any(NeedsDepth))
                 {
                     foreach (var l in lights)
@@ -89,13 +102,12 @@ namespace MitToon.Editor
             }
 
             // a pass can only be left out when the value that switches it on is never animated
-            var animProps = AnimatedProperties(deps.OfType<AnimationClip>());
             bool simplify = SkipIdlePasses && !animProps.Contains("_OutlineWidth") && !animProps.Contains("_Outline2Width") && !animProps.Contains("_FurVector");
             if (StripUnused || simplify || MergeSame)
             {
                 var done = new Dictionary<Material, Material>();
                 var byKey = new Dictionary<string, Material>();
-                foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+                foreach (var r in renderers)
                 {
                     var mats = r.sharedMaterials;
                     bool changed = false;
@@ -208,18 +220,13 @@ namespace MitToon.Editor
             return sb.ToString();
         }
 
-        static HashSet<string> AnimatedProperties(IEnumerable<AnimationClip> clips)
+        static void AddProperty(HashSet<string> props, EditorCurveBinding binding)
         {
-            var set = new HashSet<string>();
-            foreach (var c in clips)
-                foreach (var b in AnimationUtility.GetCurveBindings(c))
-                    if (b.propertyName.StartsWith("material."))
-                    {
-                        string p = b.propertyName.Substring(9);
-                        int d = p.IndexOf('.');
-                        set.Add(d < 0 ? p : p.Substring(0, d));
-                    }
-            return set;
+            const string prefix = "material.";
+            if (!binding.propertyName.StartsWith(prefix, StringComparison.Ordinal)) return;
+            string p = binding.propertyName.Substring(prefix.Length);
+            int d = p.IndexOf('.');
+            props.Add(d < 0 ? p : p.Substring(0, d));
         }
 
         static bool IsMitToon(Material m) => m != null && m.shader != null && m.shader.name.StartsWith("MitToon/");
@@ -232,13 +239,20 @@ namespace MitToon.Editor
             return used == null || used.Contains(DepthTex);   // unknown: keep the light
         }
 
-        static HashSet<Material> AnimatedMaterials(IEnumerable<AnimationClip> clips)
+        static HashSet<Material> AnimatedMaterials(IEnumerable<AnimationClip> clips, HashSet<string> props)
         {
             var set = new HashSet<Material>();
             foreach (var c in clips)
+            {
+                foreach (var b in AnimationUtility.GetCurveBindings(c)) AddProperty(props, b);
                 foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(c))
+                {
+                    // A texture swapped by an object curve must remain a separate shader input.
+                    AddProperty(props, b);
                     foreach (var k in AnimationUtility.GetObjectReferenceCurve(c, b))
                         if (k.value is Material m) set.Add(m);
+                }
+            }
             return set;
         }
 
@@ -347,15 +361,17 @@ namespace MitToon.Editor
 
         static string ShaderKey(Shader sh)
         {
+            if (shaderKeys != null && shaderKeys.TryGetValue(sh, out var key)) return key;
             string path = AssetDatabase.GetAssetPath(sh);
             string k = path + "#" + AssetDatabase.GetAssetDependencyHash(path);
             // includes are not always part of the dependency hash: add the newest write time of the shader's folder tree
             if (sh.name.StartsWith("MitToon/") && !string.IsNullOrEmpty(path))
             {
                 var dir = Path.GetDirectoryName(Path.GetFullPath(path));
-                long t = Directory.GetFiles(dir, "*", SearchOption.AllDirectories).Max(f => File.GetLastWriteTimeUtc(f).Ticks);
+                long t = Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Select(f => File.GetLastWriteTimeUtc(f).Ticks).DefaultIfEmpty().Max();
                 k += "#" + t;
             }
+            if (shaderKeys != null) shaderKeys[sh] = k;
             return k;
         }
 

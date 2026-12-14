@@ -72,7 +72,8 @@ float3 LumiDiffuseNormal(LumiSurface s, LumiInputData d)
 // eye shadow guard: 1 where the eye must stay free of shadows
 float LumiEyeGuard(float2 uv)
 {
-    return LUMI_SAMPLE(_EyeGuardMask, LUMI_TF(_EyeGuardMask, uv)).r * step(0.5, _UseEyeGuard);
+    [branch] if (_UseEyeGuard < 0.5) return 0;
+    return LUMI_SAMPLE(_EyeGuardMask, LUMI_TF(_EyeGuardMask, uv)).r;
 }
 
 // ---- Toon ramp ------------------------------------------------------------
@@ -862,6 +863,14 @@ float3 LumiGlitter(LumiSurface s, LumiInputData d, LumiCtx c, float3 H)
 // 1 when the screen space effects may read the depth texture for this pixel
 float LumiScreenSpaceValidity(LumiInputData d)
 {
+#if !defined(_LUMI_SSAO) && !defined(_LUMI_CONTACTSHADOW) && !defined(_LUMI_DEPTHSHADOW) && !defined(_LUMI_OFFSETRIM)
+    // Skip depth validation in both eyes when there is no screen-space consumer.
+    bool needsDepth = _DebugView >= 5.5 || (_RichAmbientRimMode > 0.5 && _RichAmbientRim > 0.001);
+#if defined(_LUMI_RIM)
+    needsDepth = needsDepth || _RimMode > 0.5;
+#endif
+    [branch] if (!needsDepth) return 0;
+#endif
     bool allowed = !(_QLodDistance > 0.01 && d.eyeDepth > _QLodDistance);   // far away: skip the screen space work
 #if defined(_ALPHABLEND_ON) || defined(_ALPHAPREMULTIPLY_ON)
     allowed = false;   // a blended surface is not in the depth texture (SSAO / contact / depth rim would read what is behind it)
