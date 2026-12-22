@@ -1,4 +1,4 @@
-// MitToon Shader - "MitToon GI": global ilmittoontion with world robustness (pipeline independent)
+// MitToon Shader - "MitToon GI": global illumination with world robustness (pipeline independent)
 // A typical forward renderer gathers SH + one reflection probe. VRChat worlds are often flat
 // (single ambient color), missing probes, or have probes that do not match the lighting, so MitToon adds:
 //  - hemisphere synthesis for flat ambient (keeps volume in any world)
@@ -161,6 +161,7 @@ float3 LumiGIReflection(LumiGI gi, float3 R, float3 posWS, float pr)
         // match the probe to the light the avatar actually receives (probes baked in other lighting / too bright)
         float probeLum = LumiLuminance(LumiSampleProbeDiffuse(R));
         float ratio = clamp(LumiLuminance(shR) / max(probeLum, 1e-3), 1.0 / _EnvNormalizeRange, _EnvNormalizeRange);
+        if (_ReflCubeMode > 3.5 && probeLum < 1e-3) ratio = 1.0;   // no probe here: env is the fallback cubemap, nothing to match
         env *= lerp(1.0, ratio, _EnvNormalize);
     }
     // reflections keep a bit more colour than diffuse ambient (metals should still read the scene)

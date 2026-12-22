@@ -118,6 +118,7 @@ namespace MitToon.Editor
             if (targetRenderer == null) return;
             var t = MakeTarget(targetRenderer);
             if (t != null) targets.Add(t);
+            uvLines = null;
             SceneView.RepaintAll();
         }
 
@@ -569,7 +570,7 @@ namespace MitToon.Editor
             }
 
             EditorGUILayout.Space(6);
-            painting = GUILayout.Toggle(painting, painting ? T("シーンビューで塗る (ON)", "Paint in Scene View (ON)") : T("シーンビューで塗る (OFF)", "Paint in Scene View (OFF)"), "Button", GUILayout.Height(26));
+            painting = GUILayout.Toggle(painting, T("シーンビューで塗る", "Paint in Scene View") + (painting ? " (ON)" : " (OFF)"), "Button", GUILayout.Height(26));
             tool = (Tool)GUILayout.Toolbar((int)tool, new[] { T("ブラシ", "Brush"), T("UV塗りつぶし", "UV Island Fill") });
             erase = GUILayout.Toolbar(erase ? 1 : 0, new[] { T("塗る (白)", "Paint (white)"), T("消す (黒)", "Erase (black)") }) == 1;
             mirror = EditorGUILayout.ToggleLeft(T("左右対称 (アバターの X 軸で反転)", "Left / Right Mirror (avatar X axis)"), mirror);
@@ -651,22 +652,11 @@ namespace MitToon.Editor
             if (e.type == EventType.Repaint)
             {
                 EditorGUI.DrawPreviewTexture(rect, rt, null, ScaleMode.StretchToFill);
-                // UV wire frame (fractional part, so tiled UVs still land on the image)
+                // UV wire frame, built once per mesh and view size
+                if (uvLines == null || uvLinesRect != rect) { uvLines = UVLines(rect); uvLinesRect = rect; }
                 Handles.BeginGUI();
                 Handles.color = new Color(0.2f, 1f, 0.6f, 0.35f);
-                var lines = new List<Vector3>();
-                foreach (var t in targets)
-                {
-                    int tc = t.tris.Length / 3;
-                    int step = Mathf.Max(1, tc / 20000);   // keep the view responsive on dense meshes
-                    for (int i = 0; i < tc; i += step)
-                        for (int k = 0; k < 3; k++)
-                        {
-                            lines.Add(UVToRect(rect, t.uv[t.tris[i * 3 + k]]));
-                            lines.Add(UVToRect(rect, t.uv[t.tris[i * 3 + (k + 1) % 3]]));
-                        }
-                }
-                if (lines.Count > 0) Handles.DrawLines(lines.ToArray());
+                if (uvLines.Length > 0) Handles.DrawLines(uvLines);
                 Handles.EndGUI();
             }
             if (e.type == EventType.MouseDown && e.button == 0 && rect.Contains(e.mousePosition))
@@ -685,10 +675,36 @@ namespace MitToon.Editor
             }
         }
 
-        static Vector3 UVToRect(Rect r, Vector2 uv)
+        Vector3[] uvLines;
+        Rect uvLinesRect;
+        Vector3[] UVLines(Rect r)
         {
-            uv.x -= Mathf.Floor(uv.x); uv.y -= Mathf.Floor(uv.y);
-            return new Vector3(r.x + uv.x * r.width, r.y + (1f - uv.y) * r.height, 0);
+            var lines = new List<Vector3>();
+            foreach (var t in targets)
+            {
+                int tc = t.tris.Length / 3;
+                int step = Mathf.Max(1, tc / 20000);   // keep the view responsive on dense meshes
+                for (int i = 0; i < tc; i += step)
+                {
+                    OnImage(t, i, out var a, out var b, out var c);
+                    Vector3 pa = UVToRect(r, a), pb = UVToRect(r, b), pc = UVToRect(r, c);
+                    lines.Add(pa); lines.Add(pb); lines.Add(pb); lines.Add(pc); lines.Add(pc); lines.Add(pa);
+                }
+            }
+            return lines.ToArray();
+        }
+
+        static Vector3 UVToRect(Rect r, Vector2 uv) =>
+            new Vector3(r.x + Mathf.Clamp01(uv.x) * r.width, r.y + (1f - Mathf.Clamp01(uv.y)) * r.height, 0);
+
+        // a triangle's corners on the image: moved by whole tiles so its centre lies on it (corner by corner, a UV of
+        // exactly 1 became 0 and the triangle collapsed: it could not be clicked)
+        static void OnImage(Target t, int tri, out Vector2 a, out Vector2 b, out Vector2 c)
+        {
+            a = t.uv[t.tris[tri * 3]]; b = t.uv[t.tris[tri * 3 + 1]]; c = t.uv[t.tris[tri * 3 + 2]];
+            var o = (a + b + c) / 3f;
+            o = new Vector2(Mathf.Floor(o.x), Mathf.Floor(o.y));
+            a -= o; b -= o; c -= o;
         }
 
         static int FindTriangleUV(Target t, Vector2 p)
@@ -696,7 +712,7 @@ namespace MitToon.Editor
             int tc = t.tris.Length / 3;
             for (int i = 0; i < tc; i++)
             {
-                Vector2 a = Frac(t.uv[t.tris[i * 3]]), b = Frac(t.uv[t.tris[i * 3 + 1]]), c = Frac(t.uv[t.tris[i * 3 + 2]]);
+                OnImage(t, i, out var a, out var b, out var c);
                 float d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
                 if (Mathf.Abs(d) < 1e-12f) continue;
                 float l1 = ((b.y - c.y) * (p.x - c.x) + (c.x - b.x) * (p.y - c.y)) / d;
@@ -705,7 +721,6 @@ namespace MitToon.Editor
             }
             return -1;
         }
-        static Vector2 Frac(Vector2 v) => new Vector2(v.x - Mathf.Floor(v.x), v.y - Mathf.Floor(v.y));
 
         // ------------------------------------------------------------------ export / close
         void Export()
@@ -774,6 +789,7 @@ namespace MitToon.Editor
                 foreach (var m in t.islandMesh.Values) if (m != null) DestroyImmediate(m);
             }
             targets.Clear();
+            uvLines = null;
         }
     }
 }

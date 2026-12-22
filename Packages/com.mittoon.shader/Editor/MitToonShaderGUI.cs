@@ -63,9 +63,10 @@ namespace MitToon.Editor
 
         public static bool JP
         {
-            get => EditorPrefs.GetBool("MitToon.JP", true);
-            set => EditorPrefs.SetBool("MitToon.JP", value);
+            get => jp ?? (jp = EditorPrefs.GetBool("MitToon.JP", true)).Value;   // asked for every label
+            set { jp = value; EditorPrefs.SetBool("MitToon.JP", value); }
         }
+        static bool? jp;
 
         public static readonly (string prop, string kw)[] KeywordMap =
         {
@@ -92,6 +93,7 @@ namespace MitToon.Editor
         readonly List<bool> showAllStack = new List<bool>();
         static Dictionary<string, List<string>> sectionProps;
         static readonly Dictionary<string, string> sectionToggle = new Dictionary<string, string>();
+        static readonly Dictionary<string, string> sectionParent = new Dictionary<string, string>();
         static readonly Dictionary<string, Dictionary<string, object>> clipboard = new Dictionary<string, Dictionary<string, object>>();
         static string search = "";
         static GUIStyle moduleStyle, subModuleStyle, headerLabel, subHeaderLabel, categoryStyle, subStyle, boxStyle, subBoxStyle, menuStyle, titleStyle;
@@ -151,6 +153,9 @@ namespace MitToon.Editor
                 if (!l.Contains(n)) l.Add(n);
             }
         }
+        // the section lists are shared by all materials: they also hold what the inspected shader lacks (Fur's or the outline's
+        // own settings), otherwise reset / copy / search missed them, depending on the material looked at first
+        void Collect(string n) { if (!(liteMode && LiteHiddenProps.Contains(n))) Register(n); }
         bool Show(MaterialProperty p)
         {
             if (p == null) return false;
@@ -161,13 +166,19 @@ namespace MitToon.Editor
         bool When(bool c) => collecting || Searching || c;
         float F(string n) { var p = P(n); return p != null ? p.floatValue : 0; }
 
-        void Prop(string n) { var p = P(n); if (Show(p)) me.ShaderProperty(p, Label(p)); }
+        void Prop(string n)
+        {
+            if (collecting) { Collect(n); return; }
+            var p = P(n);
+            if (Show(p)) me.ShaderProperty(p, Label(p));
+        }
         void Props(params string[] ns) { foreach (var n in ns) Prop(n); }
         bool Toggle(string n)
         {
+            if (collecting) { Collect(n); return true; }
             var p = P(n);
             if (Show(p)) me.ShaderProperty(p, Label(p));
-            return collecting || (p != null && p.floatValue > 0.5f);
+            return p != null && p.floatValue > 0.5f;
         }
         void Sub(string jp, string en)
         {
@@ -184,6 +195,7 @@ namespace MitToon.Editor
 
         void Vec(string n, string[] labels, float[] min, float[] max)
         {
+            if (collecting) { Collect(n); return; }
             var p = P(n);
             if (!Show(p)) return;
             EditorGUILayout.LabelField(Label(p));
@@ -205,15 +217,15 @@ namespace MitToon.Editor
         // Texture row with a ▶ to reveal tiling and related options
         void Tex(string n, string extra = null, params string[] sub)
         {
-            var p = P(n);
-            if (p == null) return;
-            var e = extra != null ? P(extra) : null;
             if (collecting)
             {
-                Register(n); if (e != null) Register(extra);
+                Register(n); Register(extra);
                 foreach (var s in sub) Register(s.Contains(":") ? s.Substring(s.IndexOf(':') + 1) : s);
                 return;
             }
+            var p = P(n);
+            if (p == null) return;
+            var e = extra != null ? P(extra) : null;
             if (Searching && !ShowAll && !Matches(p) && !Matches(e) && !sub.Any(s => Matches(P(s.Contains(":") ? s.Substring(s.IndexOf(':') + 1) : s)))) return;
 
 #if UNITY_6000_3_OR_NEWER
@@ -258,6 +270,8 @@ namespace MitToon.Editor
             if (liteMode && !LiteModules.Contains(id)) return false;
             if (collecting)
             {
+                if (stack.Count > 0) sectionParent[id] = stack[stack.Count - 1];
+                if (!sectionProps.ContainsKey(id)) sectionProps[id] = new List<string>();   // also a module without settings can be closed
                 stack.Add(id);
                 if (toggle != null) { sectionToggle[id] = toggle; Register(toggle); }
                 return true;
@@ -290,35 +304,36 @@ namespace MitToon.Editor
                 EditorGUI.showMixedValue = false;
                 if (EditorGUI.EndChangeCheck())
                 {
+                    if (v) { open = true; EditorPrefs.SetBool(key, true); }
+                    enabled = v;
                     if (customSet != null) customSet(v);
                     else
                     {
                         tp.floatValue = v ? 1 : 0;
                         foreach (var t in me.targets) SyncKeywords((Material)t);
                     }
-                    if (v) { open = true; EditorPrefs.SetBool(key, true); }
-                    enabled = v;
                 }
                 x += 18;
             }
             bool hasPresets = MitToonSectionPresets.Modules.ContainsKey(id);
-            float presetW = hasPresets ? EditorStyles.miniButton.CalcSize(new GUIContent(T("プリセット ▾", "Preset ▾"))).x + 6 : 0;
+            int li = JP ? 0 : 1;
+            if (hasPresets && presetWidth[li] <= 0) presetWidth[li] = EditorStyles.miniButton.CalcSize(new GUIContent(T("プリセット ▾", "Preset ▾"))).x + 6;
+            float presetW = hasPresets ? presetWidth[li] : 0;
             var cc = GUI.contentColor;
             if (!enabled) GUI.contentColor = new Color(1, 1, 1, 0.5f);
             GUI.Label(new Rect(x, rect.y, rect.xMax - x - 26 - presetW, rect.height), T(jp, en), sub ? subHeaderLabel : headerLabel);
             GUI.contentColor = cc;
 
-            var targets = me.targets.Cast<Material>().ToArray();
             if (hasPresets && GUI.Button(new Rect(rect.xMax - 24 - presetW, rect.y + (rect.height - 16) * 0.5f, presetW, 16), T("プリセット ▾", "Preset ▾"), EditorStyles.miniButton))
-                PresetMenu(targets, id, toggle, null);
+                PresetMenu(me.targets.Cast<Material>().ToArray(), id, toggle, null);
             if (GUI.Button(new Rect(rect.xMax - 22, rect.y + (rect.height - 18) * 0.5f, 20, 18), "⋮", menuStyle))
-                ModuleMenu(targets, id, toggle);
+                ModuleMenu(me.targets.Cast<Material>().ToArray(), id, toggle);
             var ev = Event.current;
             if (ev.type == EventType.Repaint)
                 EditorStyles.foldout.Draw(new Rect(rect.x + 5, rect.y + (rect.height - 13) * 0.5f, 13, 13), false, false, open, false);
             if (ev.type == EventType.MouseDown && rect.Contains(ev.mousePosition))
             {
-                if (ev.button == 1) { ModuleMenu(targets, id, toggle); ev.Use(); }
+                if (ev.button == 1) { ModuleMenu(me.targets.Cast<Material>().ToArray(), id, toggle); ev.Use(); }
                 else if (ev.button == 0 && !Searching) { open = !open; EditorPrefs.SetBool(key, open); ev.Use(); }
             }
             if (!open) return false;
@@ -328,6 +343,8 @@ namespace MitToon.Editor
             EditorGUI.BeginDisabledGroup(!enabled);
             return true;
         }
+
+        static readonly float[] presetWidth = new float[2];
 
         void EndModule()
         {
@@ -361,7 +378,9 @@ namespace MitToon.Editor
             menu.AddSeparator("");
             menu.AddItem(new GUIContent(T("このモジュールだけ開く", "Open only this module")), false, () =>
             {
-                foreach (var k in sectionProps.Keys) EditorPrefs.SetBool("MitToon.Fold." + k, k == id);
+                var keep = new HashSet<string> { id };   // a module inside others needs them open too
+                for (var p = id; sectionParent.TryGetValue(p, out p);) keep.Add(p);
+                foreach (var k in sectionProps.Keys) EditorPrefs.SetBool("MitToon.Fold." + k, keep.Contains(k));
             });
             menu.ShowAsContext();
         }
@@ -394,6 +413,7 @@ namespace MitToon.Editor
         {
             if (!sectionProps.TryGetValue(id, out var names)) return;
             var sh = m.shader;
+            int mode = RenderModeOf(m);
             foreach (var n in names)
             {
                 if (n == toggle || n == "_CompatShading") continue;   // the shared shading model is not part of one section
@@ -413,6 +433,15 @@ namespace MitToon.Editor
                 }
             }
             SyncKeywords(m);
+            RenderModeChanged(m, mode);
+        }
+        static int RenderModeOf(Material m) => m.HasProperty("_RenderMode") ? Mathf.RoundToInt(m.GetFloat("_RenderMode")) : 0;
+        // the render mode came with other settings: queue, depth write and the 1 / 2 pass shader file follow it
+        static void RenderModeChanged(Material m, int before)
+        {
+            if (RenderModeOf(m) == before) return;
+            ApplyRenderMode(m, true);
+            SwitchShader(m, IsOutlineShader(m.shader));
         }
 
         static Dictionary<string, object> CopySection(Material m, string id)
@@ -423,7 +452,7 @@ namespace MitToon.Editor
             foreach (var n in names)
             {
                 int i = sh.FindPropertyIndex(n);
-                if (i < 0) continue;
+                if (i < 0 || n == "_CompatShading") continue;   // (as in ResetSection)
                 switch (sh.GetPropertyType(i))
                 {
                     case ShaderPropertyType.Float:
@@ -441,6 +470,7 @@ namespace MitToon.Editor
 
         static void PasteSection(Material m, Dictionary<string, object> d)
         {
+            int mode = RenderModeOf(m);
             foreach (var kv in d)
             {
                 if (!m.HasProperty(kv.Key)) continue;
@@ -457,6 +487,7 @@ namespace MitToon.Editor
                 }
             }
             SyncKeywords(m);
+            RenderModeChanged(m, mode);
         }
 
         // ================================================================== GUI entry
@@ -633,7 +664,7 @@ namespace MitToon.Editor
                     menu.AddItem(new GUIContent((JP ? pr.category.jp : pr.category.en) + "/" + (JP ? pr.jp : pr.en)), false, () =>
                     {
                         Undo.RecordObjects(targets, "MitToon Preset");
-                        foreach (var m in targets) MitToonPresets.Apply(m, id);
+                        MitToonPresets.Apply(targets, id);
                     });
                 }
                 menu.ShowAsContext();
@@ -729,6 +760,7 @@ namespace MitToon.Editor
         public static void PasteSettings(Material m, string text)
         {
             if (string.IsNullOrEmpty(text) || !text.StartsWith(SettingsHeader)) return;
+            if (!IsMitToon(m)) return;   // (another shader's settings of the same name are not ours to change)
             int queue = int.MinValue;
             foreach (var line in text.Split('\n'))
             {
@@ -737,7 +769,7 @@ namespace MitToon.Editor
                 if (t[0] == "@shader")
                 {
                     // keep the outline variant in sync, never switch away from MitToon
-                    if (m.shader != null && m.shader.name.StartsWith("MitToon/") && t[1].StartsWith("MitToon/") && m.shader.name != t[1])
+                    if (t[1].StartsWith("MitToon/") && m.shader.name != t[1])
                     {
                         var sh = Shader.Find(t[1]);
                         if (sh != null) m.shader = sh;
@@ -755,10 +787,12 @@ namespace MitToon.Editor
                     case "v": if (f.Length == 4) m.SetVector(t[0], new Vector4(f[0], f[1], f[2], f[3])); break;
                 }
             }
+            EnsureFurNoise(m);   // textures are not in the text
             SyncKeywords(m);
             if (queue != int.MinValue) m.renderQueue = queue;
             EditorUtility.SetDirty(m);
         }
+        static bool IsMitToon(Material m) => m != null && m.shader != null && m.shader.name.StartsWith("MitToon/");
 
         [MenuItem("CONTEXT/Material/MitToon: 全設定をコピー (テクスチャ以外)")]
         static void CopyCtx(MenuCommand c) => EditorGUIUtility.systemCopyBuffer = SerializeSettings((Material)c.context);
@@ -772,7 +806,7 @@ namespace MitToon.Editor
         [MenuItem("Assets/MitToon/選択中のマテリアルに全設定を貼り付け (Paste settings to selected)")]
         static void PasteSelected()
         {
-            var mats = Selection.objects.OfType<Material>().ToArray();
+            var mats = Selection.objects.OfType<Material>().Where(IsMitToon).ToArray();
             Undo.RecordObjects(mats, "MitToon Paste Settings");
             foreach (var m in mats) PasteSettings(m, EditorGUIUtility.systemCopyBuffer);
             Debug.Log("[MitToon] " + mats.Length + " materials updated");
@@ -798,66 +832,51 @@ namespace MitToon.Editor
 
         bool HasOutline(Material mat) => IsOutlineShader(mat.shader);
 
-        // picks the shader file matching outline on/off and the 1 / 2 pass render mode
+        // the queue that belongs to the render mode; -1 = the shader's own (Gem always: it must draw after what it grabs)
+        internal static int ModeQueue(Material m)
+        {
+            int mode = RenderModeOf(m);
+            return IsGem(m) || mode <= 0 ? -1 : mode == 1 ? (int)RenderQueue.AlphaTest : (int)RenderQueue.Transparent;
+        }
+        // to another MitToon shader: a queue set by hand stays, the one Gem or transparent fur had goes back to the render mode's
+        internal static void ChangeShader(Material m, Shader sh)
+        {
+            int q = m.renderQueue == m.shader.renderQueue ? -1 : m.renderQueue;
+            bool own = (IsGem(m) && q < 0) || (IsFur(m) && q == (int)RenderQueue.Transparent);
+            m.shader = sh;
+            m.renderQueue = own ? ModeQueue(m) : q;
+        }
+        static bool TwoPassMode(Material m) => IsTwoPassMode(RenderModeOf(m));
+
+        // picks the shader file matching outline on/off and the 1 / 2 pass render mode (Gem and Fur have one file for all)
         static void SwitchShader(Material m, bool outline)
         {
-            bool two = m.HasProperty("_RenderMode") && IsTwoPassMode(Mathf.RoundToInt(m.GetFloat("_RenderMode")));
-            var sh = Shader.Find(ShaderNameFor(outline, two, IsTessShader(m.shader), IsLiteShader(m.shader)));
+            if (IsGem(m) || IsFur(m)) return;
+            var sh = Shader.Find(ShaderNameFor(outline, TwoPassMode(m), IsTessShader(m.shader), IsLiteShader(m.shader)));
             if (sh == null || m.shader == sh) return;
-            int q = m.renderQueue;
-            m.shader = sh;
-            m.renderQueue = q;
+            ChangeShader(m, sh);
             SyncKeywords(m);
         }
 
-        void SetOutline(bool on)
-        {
-            var sh = Shader.Find(on ? OutlineShaderName : BaseShaderName);
-            if (sh == null) return;
-            var targets = me.targets.Cast<Material>().ToArray();
-            Undo.RecordObjects(targets, "Toggle Outline");
-            foreach (var m in targets)
-            {
-                int q = m.renderQueue;
-                bool two = m.HasProperty("_RenderMode") && IsTwoPassMode(Mathf.RoundToInt(m.GetFloat("_RenderMode")));
-                var s2 = Shader.Find(ShaderNameFor(on, two, IsTessShader(m.shader), IsLiteShader(m.shader)));
-                m.shader = s2 != null ? s2 : sh;
-                m.renderQueue = q;
-                SyncKeywords(m);
-            }
-            GUIUtility.ExitGUI();
-        }
-
-        void SetLite(bool on)
+        void SetOutline(bool on) => SwitchTargets("Toggle Outline", m => ShaderNameFor(on, TwoPassMode(m), IsTessShader(m.shader), IsLiteShader(m.shader)));
+        void SetLite(bool on) => SwitchTargets("Toggle Lite", m => ShaderNameFor(IsOutlineShader(m.shader), TwoPassMode(m), false, on));
+        void SetTess(bool on) => SwitchTargets("Toggle Tessellation", m => ShaderNameFor(IsOutlineShader(m.shader), TwoPassMode(m), on));
+        void SwitchTargets(string undo, Func<Material, string> name)
         {
             var targets = me.targets.Cast<Material>().ToArray();
-            Undo.RecordObjects(targets, "Toggle Lite");
-            foreach (var m in targets)
+            // these exist for the normal MitToon only: Gem / Fur would lose its look without a word
+            if (!targets.Any(m => IsGem(m) || IsFur(m)) || EditorUtility.DisplayDialog("MitToon",
+                    T("宝石 / ファーのシェーダーにはない機能です。通常の MitToon に切り替えて使いますか?", "The Gem / Fur shader does not have this. Switch to the normal MitToon and use it?"), "OK", T("キャンセル", "Cancel")))
             {
-                int q = m.renderQueue;
-                bool two = m.HasProperty("_RenderMode") && IsTwoPassMode(Mathf.RoundToInt(m.GetFloat("_RenderMode")));
-                var s2 = Shader.Find(ShaderNameFor(IsOutlineShader(m.shader), two, false, on));
-                if (s2 == null) continue;
-                m.shader = s2;
-                m.renderQueue = q;
-                SyncKeywords(m);
-            }
-            GUIUtility.ExitGUI();
-        }
-
-        void SetTess(bool on)
-        {
-            var targets = me.targets.Cast<Material>().ToArray();
-            Undo.RecordObjects(targets, "Toggle Tessellation");
-            foreach (var m in targets)
-            {
-                int q = m.renderQueue;
-                bool two = m.HasProperty("_RenderMode") && IsTwoPassMode(Mathf.RoundToInt(m.GetFloat("_RenderMode")));
-                var s2 = Shader.Find(ShaderNameFor(IsOutlineShader(m.shader), two, on));
-                if (s2 == null) continue;
-                m.shader = s2;
-                m.renderQueue = q;
-                SyncKeywords(m);
+                Undo.RecordObjects(targets, undo);
+                foreach (var m in targets)
+                {
+                    var sh = Shader.Find(name(m));
+                    if (sh == null || m.shader == sh) continue;
+                    ChangeShader(m, sh);
+                    SyncKeywords(m);
+                    EditorUtility.SetDirty(m);
+                }
             }
             GUIUtility.ExitGUI();
         }
@@ -883,6 +902,11 @@ namespace MitToon.Editor
             return all.ToArray();
         }
 
+        void ApplyPreset(Material[] targets, string undo, string id)
+        {
+            Undo.RecordObjects(targets, undo);
+            MitToonPresets.Apply(targets, id);
+        }
         void ApplyQuick(Material[] targets, string undo, Action<Material> a)
         {
             Undo.RecordObjects(targets, undo);
@@ -920,7 +944,7 @@ namespace MitToon.Editor
             ButtonGrid(styles.Length, 2, i => T(styles[i].jp, styles[i].en), i =>
             {
                 var id = styles[i].id;
-                ApplyQuick(QuickTargets(QuickWholeAvatar), "MitToon Style", m => MitToonPresets.Apply(m, id));
+                ApplyPreset(QuickTargets(QuickWholeAvatar), "MitToon Style", id);
             });
 
             // 2. material: this material only
@@ -929,7 +953,7 @@ namespace MitToon.Editor
             ButtonGrid(mats.Length, 4, i => T(mats[i].jp, mats[i].en), i =>
             {
                 var id = mats[i].id;
-                ApplyQuick(me.targets.Cast<Material>().ToArray(), "MitToon Surface", m => MitToonPresets.Apply(m, id));
+                ApplyPreset(me.targets.Cast<Material>().ToArray(), "MitToon Surface", id);
             });
             EditorGUILayout.LabelField(T("ほかの素材は右上の「プリセット ▼」にあります。", "More surfaces are in \"Presets ▼\" at the top right."), EditorStyles.centeredGreyMiniLabel);
 
@@ -1010,7 +1034,7 @@ namespace MitToon.Editor
                     Info("2パス: 裏面を先に描いてから表面を描きます。髪の毛先、スカート、レースなど自分自身と重なる半透明がきれいに重なります (描画コストは約 2 倍)。",
                          "2 pass: back faces first, then front faces. Self-overlapping transparency such as hair tips, skirts and lace sorts correctly (about 2x cost).", MessageType.None);
             }
-            if (!collecting && !Searching)
+            if (!collecting && !Searching && !me.targets.Cast<Material>().Any(x => IsGem(x) || IsFur(x)))   // (no Lite version of those)
             {
                 bool lite = IsLiteShader(mat.shader);
                 EditorGUI.BeginChangeCheck();
@@ -1372,7 +1396,7 @@ namespace MitToon.Editor
         // depth effects need _CameraDepthTexture: only rendered while a shadowed directional light exists (same as Poiyomi's DepthGet)
         void DrawPCSS()
         {
-            if (!collecting && !Searching)
+            if (!collecting && !Searching && !liteMode)   // (Lite has no PCSS)
             {
                 var tm = me.targets.Cast<Material>().ToArray();
                 if (tm.Any(m => m.HasProperty("_UsePCSS") && m.GetFloat("_UsePCSS") < 0.5f && MitToonShadowLight.HasShadowLight(m)))
@@ -1450,14 +1474,20 @@ namespace MitToon.Editor
 
             // shadow map settings of the light itself, applied at once
             Sub("影ライトの影の設定 (ライト側)", "Shadow Light Shadow Map (on the light)");
-            if (slLights == null || slLightsFor != id || slLights.Any(x => x == null)) { slLightsFor = id; slLights = MitToonShadowLight.LightsFor(mats); }
+            // (none yet: look again now and then, a light may have been added; on Layout only, the controls below depend on it)
+            bool again = slLights != null && slLights.Length == 0 && Event.current.type == EventType.Layout && EditorApplication.timeSinceStartup > slNext;
+            if (slLights == null || slLightsFor != id || again || slLights.Any(x => x == null))
+            {
+                slLightsFor = id; slLights = MitToonShadowLight.LightsFor(mats); slNext = EditorApplication.timeSinceStartup + 2;
+                if (again && slLights.Length > 0) slFor = 0;   // read the follow / position of the new light above
+            }
             if (slLights.Length == 0) { EditorGUILayout.LabelField(T("影ライトがありません", "No Shadow Light")); return; }
             var l0 = slLights[0];
             EditorGUI.BeginChangeCheck();
             float bias = EditorGUILayout.Slider(new GUIContent(T("影のバイアス", "Shadow Bias"), T("小さいほど近い影 (前髪から顔など) が出ます。大きくすると影が消えます。", "Smaller shows close shadows (bangs on the face). Larger removes them.")), l0.shadowBias, 0f, 0.05f);
             float nbias = EditorGUILayout.Slider(new GUIContent(T("ノーマルバイアス", "Normal Bias"), T("自己影のノイズが出る時に少し上げます。", "Raise a little when self shadows get noisy.")), l0.shadowNormalBias, 0f, 1f);
-            var res = (UnityEngine.Rendering.LightShadowResolution)EditorGUILayout.Popup(T("影の解像度 (品質設定)", "Shadow Resolution (quality)"), Mathf.Max(0, (int)l0.shadowResolution),
-                JP ? new[] { "低", "中", "高", "最高" } : new[] { "Low", "Medium", "High", "Very High" });
+            int resI = EditorGUILayout.Popup(T("影の解像度 (品質設定)", "Shadow Resolution (quality)"), (int)l0.shadowResolution + 1,
+                JP ? new[] { "品質設定に従う", "低", "中", "高", "最高" } : new[] { "Use Quality Settings", "Low", "Medium", "High", "Very High" }) - 1;
             int[] customs = { 0, 1024, 2048, 4096, 8192 };
             int ci = System.Array.IndexOf(customs, l0.shadowCustomResolution); if (ci < 0) ci = 0;
             ci = EditorGUILayout.Popup(new GUIContent(T("影の解像度 (固定)", "Shadow Resolution (fixed)"), T("画面の大きさで解像度が変わらないよう固定します。大きいほど細かく、重くなります (VRAM: 2048=16MB、4096=64MB、8192=256MB)。", "Fixes the size so it does not change with the screen. Larger is finer and heavier (VRAM: 2048 = 16 MB, 4096 = 64 MB, 8192 = 256 MB).")), ci,
@@ -1468,11 +1498,12 @@ namespace MitToon.Editor
             if (EditorGUI.EndChangeCheck())
             {
                 Undo.RecordObjects(slLights, "MitToon Shadow Light Settings");
-                foreach (var x in slLights) { x.shadowBias = bias; x.shadowNormalBias = nbias; x.shadowResolution = res; x.shadowCustomResolution = custom; x.shadowNearPlane = near; x.range = range; EditorUtility.SetDirty(x); }
+                foreach (var x in slLights) { x.shadowBias = bias; x.shadowNormalBias = nbias; x.shadowResolution = (UnityEngine.Rendering.LightShadowResolution)resI; x.shadowCustomResolution = custom; x.shadowNearPlane = near; x.range = range; EditorUtility.SetDirty(x); }
             }
         }
         static Light[] slLights;
         static int slLightsFor;
+        static double slNext;
 
         // the shadow light darkens through Blend One SrcAlpha in ForwardAdd: opaque, or cutout without Alpha To Coverage
         public static bool ShadowLightBlend(Material m)
@@ -2007,21 +2038,24 @@ namespace MitToon.Editor
             EndModule();
         }
 
-        static void SwitchShader(Material[] mats, string name)
+        internal static void SwitchShader(Material[] mats, string name)
         {
             var sh = Shader.Find(name);
             if (sh == null) return;
             Undo.RecordObjects(mats, "MitToon Shader Switch");
             foreach (var m in mats)
             {
-                int q = m.renderQueue == m.shader.renderQueue ? -1 : m.renderQueue;   // follow the new shader's queue unless set by hand
-                m.shader = sh;
-                m.renderQueue = q;
-                if (name == GemShader && m.HasProperty("_RefractStrength") && m.GetFloat("_RefractStrength") < 0.001f) m.SetFloat("_RefractStrength", 1);
-                if (name == FurShader) EnsureFurNoise(m);
+                ChangeShader(m, sh);
+                EnsureSpecial(m);
                 SyncKeywords(m);
                 EditorUtility.SetDirty(m);
             }
+        }
+        // what Gem / Fur draws nothing sensible without
+        static void EnsureSpecial(Material m)
+        {
+            if (IsGem(m) && m.HasProperty("_RefractStrength") && m.GetFloat("_RefractStrength") < 0.001f) m.SetFloat("_RefractStrength", 1);
+            if (IsFur(m)) EnsureFurNoise(m);
         }
 
         void DrawRefraction()
@@ -2029,7 +2063,7 @@ namespace MitToon.Editor
             if (!Module("refraction", "疑似屈折 (宝石 / ガラス)", "Fake Refraction (gem / glass)")) return;
             Props("_RefractStrength", "_RefractIOR", "_RefractRoughness", "_RefractDispersion", "_RefractColor");
             var rmats = me.targets.Cast<Material>().ToArray();
-            if (rmats.All(IsGem))
+            if (collecting || rmats.All(IsGem))
             {
                 Props("_RefractThickness", "_RefractFacet", "_GemEnvContrast", "_GemEnvColor", "_GemAbsorb");
                 if (When(rmats.Any(m => m.GetFloat("_GemAbsorb") > 0.001f))) Props("_GemAbsorbColor");
@@ -2039,8 +2073,8 @@ namespace MitToon.Editor
                      "色の深さは縁ほど色が濃くなり、内部反射は奥で反射した周りの景色 (反射プローブ) を足します。きらめきは見る角度で面ごとに光ります。",
                      "MitToon Gem: grabs the scene behind and bends it through the surface (one GrabPass). Thickness sets the bend, Cut Facets bends per face like a cut gem, Blur makes frosted glass. " +
                      "Colour Depth deepens the colour toward the edges, Inner Reflection adds the surroundings (reflection probe) reflected inside, Sparkle flashes facets as the view turns.", MessageType.None);
-                if (GUILayout.Button(T("通常の MitToon に戻す", "Back to MitToon")))
-                    SwitchShader(rmats, "MitToon/MitToon");
+                if (!collecting && GUILayout.Button(T("通常の MitToon に戻す", "Back to MitToon")))
+                    SwitchShader(rmats, BaseShaderName);
             }
             else
             {
@@ -2057,7 +2091,7 @@ namespace MitToon.Editor
         {
             if (!Module("fur", "ファー (毛皮)", "Fur")) return;
             var fmats = me.targets.Cast<Material>().ToArray();
-            if (fmats.All(IsFur))
+            if (collecting || fmats.All(IsFur))
             {
                 EditorGUI.BeginChangeCheck();
                 Prop("_FurRenderMode");
@@ -2073,8 +2107,8 @@ namespace MitToon.Editor
                 Props("_FurColor", "_FurTipColor", "_FurLightWrap", "_FurWind", "_FurLodDistance", "_FurCull");
                 Info("MitToon Fur: lilToon と同じ方式で、三角形ごとに根元から毛先へ板 (フィン) を立て、ノイズで毛を切り抜きます。毛の細かさはノイズのタイリング、向きは接空間 (Z = 法線)。半透明と 2 パスは描画キューが Transparent になり、素体では SSAO などの深度を使う効果と影の受けが効きません。描く距離より遠いと毛を省きます。",
                      "MitToon Fur: like lilToon, fins stand from the root to the tip across every triangle and a noise cuts them into strands. Fineness = the noise tiling, direction in tangent space (Z = normal). Transparent and two pass draw in the Transparent queue: depth based effects (SSAO etc.) and received shadows do not work on the base there. Beyond the draw distance the fur is skipped.", MessageType.None);
-                if (GUILayout.Button(T("通常の MitToon に戻す", "Back to MitToon")))
-                    SwitchShader(fmats, "MitToon/MitToon");
+                if (!collecting && GUILayout.Button(T("通常の MitToon に戻す", "Back to MitToon")))
+                    SwitchShader(fmats, BaseShaderName);
             }
             else if (GUILayout.Button(new GUIContent(T("MitToon Fur に切り替え", "Switch to MitToon Fur"),
                 T("ぬいぐるみ / けもみみ / しっぽ / ファー小物向け。層の数だけ描くので、使う所のマテリアルだけにしてください。", "For plush / animal ears / tails / fur trims. Draws once per layer: use it only on the materials that need it."))))
@@ -2085,9 +2119,9 @@ namespace MitToon.Editor
         // _FurVector: direction (tangent space, z = along the normal) and length (w, m) on two rows, like lilToon
         void FurVector()
         {
+            if (collecting) { Register("_FurVector"); return; }
             var p = P("_FurVector");
             if (p == null) return;
-            if (collecting) { Register("_FurVector"); return; }
             if (Searching && !ShowAll && !Matches(p)) return;
             var v = p.vectorValue;
             EditorGUI.showMixedValue = p.hasMixedValue;
@@ -2134,7 +2168,7 @@ namespace MitToon.Editor
             if (!Module("maskpaint", "マスクペイント (マスク画像の作成)", "Mask Paint (create mask images)")) return;
             Info("メッシュに直接塗ってマスク画像 (PNG) を出力する独立したツールです。ブラシ、UV塗りつぶし、左右対称に対応しています。出力した画像はテッセレーション、揺れ、発光など好きなマスク欄に入れて使います。",
                  "A separate tool that paints on the mesh and exports a mask image (PNG). Brush, UV island fill and left / right mirror. Put the exported image into any mask slot (tessellation, wobble, emission ...).", MessageType.None);
-            if (GUILayout.Button(T("マスクペイントを開く", "Open Mask Paint"), GUILayout.Height(26)))
+            if (!collecting && GUILayout.Button(T("マスクペイントを開く", "Open Mask Paint"), GUILayout.Height(26)))
                 MitToonMaskPainter.OpenFor((Material)me.target);
             EndModule();
         }
@@ -2219,9 +2253,19 @@ namespace MitToon.Editor
             }
         }
 
+        // as LumiOutlineVertex: ZWrite on, ZTest Less / Equal / LessEqual (additive: no need)
+        static bool OutlineHasDepth(Material m)
+        {
+            float zt = m.HasProperty("_ZTest") ? m.GetFloat("_ZTest") : 4;
+            return m.GetFloat("_RenderMode") == 4 || m.GetFloat("_ZWrite") > 0.5f && zt >= 2 && zt <= 4;
+        }
+
         void DrawOutline(Material mat)
         {
             if (!Module("outline", "アウトライン", "Outline", null, false, false, () => HasOutline(mat), SetOutline)) return;
+            if (HasOutline(mat) && !OutlineHasDepth(mat))
+                Info("アウトラインは本体の深度で内側を隠すので、「詳細設定」の深度書き込みがオフ、または深度テストが Less / Equal / LessEqual 以外の間は出ません。",
+                     "The body's depth hides the inside of the outline: it is not drawn while ZWrite is off or ZTest is not Less / Equal / LessEqual (Advanced).", MessageType.Warning);
             Tex("_OutlineTex", "_OutlineColor");
             Tex("_OutlineWidthMask", "_OutlineWidth");
             Props("_OutlineNormalSource", "_OutlineVertexColorWidth", "_OutlineFixWidth", "_OutlineZBias", "_OutlineMainBlend", "_OutlineEnableLighting");
@@ -2309,7 +2353,7 @@ namespace MitToon.Editor
         }
 
         // stencil, split like lilToon: normal (body), outline, transparent (the back faces a TwoPass shader draws first)
-        static readonly string[] StencilGroups = { "_Stencil", "_OutlineStencil", "_PreStencil" };
+        internal static readonly string[] StencilGroups = { "_Stencil", "_OutlineStencil", "_PreStencil" };
         static string[] GroupProps(string g) => StencilNames.Select(n => g + n).ToArray();
 
         // the simple mode of a group (lilToon): 0 normal, 1 writer, 2 reader, 3 reader (invert); -1 custom
@@ -2323,7 +2367,7 @@ namespace MitToon.Editor
             if (c == (float)CompareFunction.Equal && p == (float)StencilOp.Keep) return 3;
             return -1;
         }
-        static void SetStencilMode(Material m, string g, int mode, float r)
+        internal static void SetStencilMode(Material m, string g, int mode, float r)
         {
             if (mode < 0 || !m.HasProperty(g + "Comp")) return;
             var cmp = new[] { CompareFunction.Always, CompareFunction.Always, CompareFunction.NotEqual, CompareFunction.Equal };
@@ -2332,6 +2376,27 @@ namespace MitToon.Editor
             m.SetFloat(g + "Ref", r);
             m.SetFloat(g + "ReadMask", 255); m.SetFloat(g + "WriteMask", 255);
             m.SetFloat(g + "Fail", (float)StencilOp.Keep); m.SetFloat(g + "ZFail", (float)StencilOp.Keep);
+            if (g == "_PreStencil" && m.HasProperty("_FadePass") && m.GetFloat("_FadePass") > 0.5f)
+            {
+                m.SetFloat("_FadePass", 0);
+                m.SetFloat("_ZTest", (float)CompareFunction.LessEqual);
+            }
+        }
+        // the simple mode of the body. 4 = reader (fade), two pass only: where the writer is, the first pass draws the front see
+        // through and its depth keeps the main pass (ZTest Less) out
+        internal static void SetStencilPopup(Material m, int mode, float r)
+        {
+            SetStencilMode(m, "_Stencil", mode == 4 ? 0 : mode, mode == 0 ? 0 : r);
+            if (m.HasProperty("_FadePass")) m.SetFloat("_FadePass", 0);
+            if (IsTwoPass(m))
+            {
+                SetStencilMode(m, "_PreStencil", mode == 4 ? 3 : mode, mode == 0 ? 0 : r);
+                if (mode == 4) m.SetFloat("_FadePass", 1);
+                if (m.HasProperty("_ZTest")) m.SetFloat("_ZTest", (float)(mode == 4 ? CompareFunction.Less : CompareFunction.LessEqual));
+            }
+            // writers draw before readers (lilToon queues); a transparent reader stays in its own later queue
+            int sq = m.shader.renderQueue, mq = ModeQueue(m);
+            m.renderQueue = mode == 0 ? mq : mode == 1 ? (sq > 2451 ? -1 : 2451) : (sq > 2452 ? -1 : Mathf.Max(mq, 2452));
         }
         static bool IsTwoPass(Material m) => m.shader != null && m.shader.name.Contains("TwoPass");
 
@@ -2346,8 +2411,7 @@ namespace MitToon.Editor
                 int Mode(Material x)
                 {
                     int md = StencilMode(x, "_Stencil");
-                    // reader (fade): the body is normal, the transparent back faces only draw where the writer is
-                    if (IsTwoPass(x) && md == 0 && StencilMode(x, "_PreStencil") == 3) md = 4;
+                    if (IsTwoPass(x) && md == 0 && StencilMode(x, "_PreStencil") == 3) md = x.HasProperty("_FadePass") && x.GetFloat("_FadePass") > 0.5f ? 4 : -1;
                     return md;
                 }
                 int mode = Mode(mat);
@@ -2370,19 +2434,9 @@ namespace MitToon.Editor
                     foreach (var m in mats)
                     {
                         float r = m.GetFloat("_StencilRef");
+                        if (r == 0 && m.HasProperty("_OutlineStencilRef")) r = m.GetFloat("_OutlineStencilRef");   // (only the outline used it)
                         if (r == 0 && (nmode > 0 || nomode > 0)) r = 1;
-                        if (nmode != mode && nmode >= 0)
-                        {
-                            SetStencilMode(m, "_Stencil", nmode == 4 ? 0 : nmode, nmode == 0 ? 0 : r);
-                            if (IsTwoPass(m))
-                            {
-                                SetStencilMode(m, "_PreStencil", nmode == 4 ? 3 : nmode, nmode == 0 ? 0 : r);
-                                if (m.HasProperty("_ZTest")) m.SetFloat("_ZTest", (float)(nmode == 4 ? CompareFunction.Less : CompareFunction.LessEqual));
-                            }
-                            // writers draw before readers (lilToon queues)
-                            int sq = m.shader.renderQueue;
-                            m.renderQueue = nmode == 0 ? -1 : nmode == 1 ? (sq > 2451 ? -1 : 2451) : (sq > 2452 ? -1 : 2452);
-                        }
+                        if (nmode != mode && nmode >= 0) SetStencilPopup(m, nmode, r);
                         if (outl && nomode != omode && nomode >= 0) SetStencilMode(m, "_OutlineStencil", nomode, nomode == 0 ? 0 : r);
                         m.SetFloat("_StencilSplit", 1);
                         SyncKeywords(m);
@@ -2391,7 +2445,7 @@ namespace MitToon.Editor
                 }
                 if (mode != 0 || (outl && omode != 0))
                 {
-                    var rp = P("_StencilRef");
+                    var rp = P(mode == 0 ? "_OutlineStencilRef" : "_StencilRef");
                     EditorGUI.BeginChangeCheck();
                     EditorGUI.showMixedValue = rp.hasMixedValue;
                     int r = EditorGUILayout.IntSlider(T("参照値", "Ref"), Mathf.RoundToInt(rp.floatValue), 0, 255);
@@ -2408,6 +2462,8 @@ namespace MitToon.Editor
                 }
                 Info("前髪透けなどは、目や眉を「描画する側」、前髪を「描画される側」にして同じ参照値にします。", "For see-through bangs: eyes / brows are the Writer, the bangs the Reader, with the same Ref.", MessageType.None);
             }
+            if (collecting) { Register("_FadePass"); Register("_FadeCull"); Register("_FrontCull"); }
+            if (When(two && F("_FadePass") > 0.5f)) Prop("_FadeAlpha");
             Sub("ステンシル (通常)", "Stencil (normal)");
             Props(GroupProps("_Stencil"));
             if (collecting || Searching || outl)
@@ -2429,7 +2485,7 @@ namespace MitToon.Editor
                     foreach (var g in StencilGroups) SetStencilMode(m, g, 0, 0);
                     if (m.HasProperty("_Outline2Silhouette")) m.SetFloat("_Outline2Silhouette", 0);
                     m.SetFloat("_StencilSplit", 1);
-                    m.renderQueue = -1;
+                    m.renderQueue = ModeQueue(m);
                     SyncKeywords(m);
                     EditorUtility.SetDirty(m);
                 }
@@ -2461,19 +2517,30 @@ namespace MitToon.Editor
                 if (MitToonCompatConverter.IsFakeShadowSource(oldShader)) MitToonCompatConverter.ApplyFakeShadow(material, fs);
                 return;
             }
-            // from another shader: its values are new, not an old MitToon layout to migrate
-            if (oldShader == null || !oldShader.name.StartsWith("MitToon/")) material.SetFloat("_StencilSplit", 1);
+            bool ours = oldShader != null && oldShader.name.StartsWith("MitToon/");
             if (MitToonCompatConverter.IsSource(oldShader))
             {
                 // switched from a compatible toon shader: keep the look (values read before the shader changes)
                 var sn = MitToonCompatConverter.Take(material);
                 base.AssignNewShaderToMaterial(material, oldShader, newShader);
                 foreach (var note in MitToonCompatConverter.Apply(material, sn)) Debug.Log("MitToon: " + material.name + ": " + note, material);
-                return;
+                // the conversion picks the normal MitToon files: a variant chosen by name is kept
+                var pick = newShader == null ? null : newShader.name == GemShader || newShader.name == FurShader ? newShader
+                         : IsFur(material) ? null
+                         : Shader.Find(ShaderNameFor(IsOutlineShader(material.shader) || IsOutlineShader(newShader), TwoPassMode(material),
+                                                     IsTessShader(material.shader) || IsTessShader(newShader), IsLiteShader(newShader)));
+                if (pick != null && pick != material.shader) ChangeShader(material, pick);
             }
-            base.AssignNewShaderToMaterial(material, oldShader, newShader);
-            if (oldShader == null || !oldShader.name.StartsWith("MitToon/")) ApplyRenderMode(material, true);
+            else if (ours && newShader != null && material.shader == oldShader) ChangeShader(material, newShader);
+            else base.AssignNewShaderToMaterial(material, oldShader, newShader);
+            if (!ours && material.HasProperty("_StencilSplit"))
+            {
+                material.SetFloat("_StencilSplit", 1);   // from another shader: its values are new, not an old MitToon layout to migrate
+                if (!MitToonCompatConverter.IsSource(oldShader)) ApplyRenderMode(material, true);
+            }
+            EnsureSpecial(material);
             SyncKeywords(material);
+            MitToonShadowLight.EnablePCSSWhereShadowLight(new[] { material });   // the avatar already has a shadow light: its shadow keeps working
         }
 
         // 2nd outline "only outside the body": every avatar material marks its pixels with one stencil bit, the 2nd outline skips marked pixels.
@@ -2529,6 +2596,13 @@ namespace MitToon.Editor
 
         public static void SyncKeywords(Material m)
         {
+            // two pass: back faces, then the front. Stencil fade: both passes draw what a single pass would
+            if (m.HasProperty("_FadePass"))
+            {
+                bool fade = m.GetFloat("_FadePass") > 0.5f;
+                m.SetFloat("_FadeCull", fade ? m.GetFloat("_Cull") : (float)CullMode.Front);
+                m.SetFloat("_FrontCull", fade ? m.GetFloat("_Cull") : (float)CullMode.Back);
+            }
             // plane meshes: the outline hull is drawn from both sides (no back face to draw)
             if (m.HasProperty("_OutlineCull") && m.HasProperty("_OutlinePlane"))
                 m.SetFloat("_OutlineCull", m.GetFloat("_OutlinePlane") > 0.5f ? (float)CullMode.Off : (float)CullMode.Front);
@@ -2571,6 +2645,11 @@ namespace MitToon.Editor
         {
             if (!m.HasProperty("_RenderMode")) return;
             int mode = Mathf.RoundToInt(m.GetFloat("_RenderMode"));
+            if (reset)
+            {
+                m.renderQueue = ModeQueue(m);
+                if (m.HasProperty("_AlphaToMask")) m.SetFloat("_AlphaToMask", mode == 1 ? 1 : 0);   // anti-aliased cutout edge; dithers transparency, so off elsewhere
+            }
             m.DisableKeyword("_ALPHATEST_ON");
             m.DisableKeyword("_ALPHABLEND_ON");
             m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
@@ -2580,8 +2659,6 @@ namespace MitToon.Editor
                     Set(m, BlendMode.One, BlendMode.Zero, BlendMode.One, BlendMode.One, 1, reset);
                     m.EnableKeyword("_ALPHATEST_ON");
                     m.SetOverrideTag("RenderType", "TransparentCutout");
-                    if (reset) m.renderQueue = (int)RenderQueue.AlphaTest;
-                    if (reset && m.HasProperty("_AlphaToMask")) m.SetFloat("_AlphaToMask", 1);   // anti-aliased cutout edge
                     break;
                 case 2:
                 case 5:
@@ -2589,25 +2666,21 @@ namespace MitToon.Editor
                     Set(m, BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, BlendMode.SrcAlpha, BlendMode.One, 1, reset);
                     m.EnableKeyword("_ALPHABLEND_ON");
                     m.SetOverrideTag("RenderType", "Transparent");
-                    if (reset) m.renderQueue = (int)RenderQueue.Transparent;
                     break;
                 case 3:
                 case 6:
                     Set(m, BlendMode.One, BlendMode.OneMinusSrcAlpha, BlendMode.One, BlendMode.One, 1, reset);
                     m.EnableKeyword("_ALPHAPREMULTIPLY_ON");
                     m.SetOverrideTag("RenderType", "Transparent");
-                    if (reset) m.renderQueue = (int)RenderQueue.Transparent;
                     break;
                 case 4:
                     Set(m, BlendMode.One, BlendMode.One, BlendMode.One, BlendMode.One, 0, reset);
                     m.EnableKeyword("_ALPHAPREMULTIPLY_ON");
                     m.SetOverrideTag("RenderType", "Transparent");
-                    if (reset) m.renderQueue = (int)RenderQueue.Transparent;
                     break;
                 default:
                     Set(m, BlendMode.One, BlendMode.Zero, BlendMode.One, BlendMode.One, 1, reset);
                     m.SetOverrideTag("RenderType", "");
-                    if (reset) m.renderQueue = -1;
                     break;
             }
             // Match LumiFXActive, including the 0.5 boundary. Gem needs its separate refraction grab.

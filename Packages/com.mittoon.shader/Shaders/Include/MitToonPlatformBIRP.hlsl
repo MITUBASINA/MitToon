@@ -271,7 +271,7 @@ float3 LumiSampleEnvironment(float3 R, float3 posWS, float perceptualRough, floa
 {
     float mip = perceptualRough * (1.7 - 0.7 * perceptualRough) * 6.0;
     float3 env = 0;
-    if (cubeMode > 2.5)
+    if (cubeMode > 2.5 && cubeMode < 3.5)
     {
         // Procedural sky: no cubemap needed. Gradient + sun lobe from the main light, blurred by roughness.
         float y = R.y;

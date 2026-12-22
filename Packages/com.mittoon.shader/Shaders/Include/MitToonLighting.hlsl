@@ -373,7 +373,7 @@ float3 LumiTransmission(LumiSurface s, LumiCtx c, float3 L, float3 lightColor, f
 float LumiCompatToon(float v, float border, float blur, float range)
 {
     float bMin = saturate(border - blur * 0.5 - range), bMax = saturate(border + blur * 0.5);
-    return (v - bMin) / saturate(bMax - bMin + fwidth(v) * _QToonAA);
+    return (v - bMin) / max(saturate(bMax - bMin + fwidth(v) * _QToonAA), 1e-5);   // (blur 0 on a flat face: no division by 0)
 }
 
 // light direction (main light weighted by its brightness + SH), lit colour and the environment colour
@@ -729,6 +729,13 @@ float3 LumiRimAdditional(LumiSurface s, LumiInputData d, LumiCtx c, LumiLight li
     return o;
 }
 
+// fresnel alpha (glass / soft edges): + more opaque toward the silhouette, - fades out there. Base and added lights alike
+float LumiFresnelAlpha(float alpha, float NoV)
+{
+    float fr = LumiPow5(1.0 - saturate(NoV)) * 0.7 + (1.0 - NoV) * 0.3;
+    return _FresnelAlpha >= 0 ? lerp(alpha, 1.0, fr * _FresnelAlpha) : alpha * (1.0 - fr * -_FresnelAlpha);
+}
+
 float3 LumiShadeAdditional(LumiSurface s, LumiInputData d, LumiCtx c, LumiLight light)
 {
     [branch] if (LUMI_REALISTIC)
@@ -846,12 +853,15 @@ float3 LumiGlitter(LumiSurface s, LumiInputData d, LumiCtx c, float3 H)
         float2 center = cc + 0.5 + (rnd.xy - 0.5) * 0.8;
         float dist = length(guv - center);
         float shape = saturate(1.0 - dist / max(_GlitterSize, 0.01));
-        float3 rn = normalize(rnd * 2.0 - 1.0);
-        float facing = saturate(dot(normalize(s.N + rn * 0.6), H));
-        float twinkle = sin(_Time.y * _GlitterSpeed + rnd.z * 6.2831853) * 0.5 + 0.5;
-        float g = shape * shape * pow(facing, _GlitterSensitivity) * lerp(1, twinkle, step(0.001, _GlitterSpeed));
-        float3 rc = lerp(1, LumiHSV2RGB(float3(rnd.z, 0.8, 1)), _GlitterRandomColor);
-        acc += g * rc;
+        [branch] if (shape > 0)   // (most of the 9 cells do not reach this pixel)
+        {
+            float3 rn = normalize(rnd * 2.0 - 1.0);
+            float facing = saturate(dot(normalize(s.N + rn * 0.6), H));
+            float twinkle = sin(_Time.y * _GlitterSpeed + rnd.z * 6.2831853) * 0.5 + 0.5;
+            float g = shape * shape * pow(facing, _GlitterSensitivity) * lerp(1, twinkle, step(0.001, _GlitterSpeed));
+            float3 rc = lerp(1, LumiHSV2RGB(float3(rnd.z, 0.8, 1)), _GlitterRandomColor);
+            acc += g * rc;
+        }
     }
     float3 col = acc * _GlitterColor.rgb * _GlitterColor.a * LUMI_SAMPLE(_GlitterMask, LUMI_TF(_GlitterMask, s.uvMain)).r;
     col *= lerp(1, c.litLight, _GlitterEnableLighting);
@@ -1574,11 +1584,7 @@ float4 LumiShadeBase(LumiSurface s, LumiInputData d, LumiLight mainLight, out Lu
         col *= lerp(1, adapt, _WorldAdapt);
     }
 
-    // ---- Fresnel alpha (glass / soft edges)
-    {
-        float fr = LumiPow5(1.0 - saturate(c.NoV)) * 0.7 + (1.0 - c.NoV) * 0.3;
-        s.alpha = _FresnelAlpha >= 0 ? lerp(s.alpha, 1.0, fr * _FresnelAlpha) : s.alpha * (1.0 - fr * -_FresnelAlpha);
-    }
+    s.alpha = LumiFresnelAlpha(s.alpha, c.NoV);
 
     // ---- Fake refraction (gems / glass / eyes): the environment seen through the surface, no grab pass needed
     if (_RefractStrength > 0.001)
@@ -1678,7 +1684,8 @@ float3 LumiDistanceFade(float3 col, LumiInputData d, bool additive)
 {
 #if defined(_LUMI_DISTFADE)
     float dist = distance(d.posWS, LumiGetCameraPositionWS());
-    float f = (1.0 - LumiRemap(dist, _DistanceFadeStart, _DistanceFadeEnd)) * _DistanceFadeStrength;
+    // full at the nearer of the two distances, gone at the farther one, whichever way round they are set
+    float f = (1.0 - LumiRemap(dist, min(_DistanceFadeStart, _DistanceFadeEnd), max(_DistanceFadeStart, _DistanceFadeEnd))) * _DistanceFadeStrength;
     col = lerp(col, additive ? 0 : _DistanceFadeColor.rgb, f);
 #endif
     return col;

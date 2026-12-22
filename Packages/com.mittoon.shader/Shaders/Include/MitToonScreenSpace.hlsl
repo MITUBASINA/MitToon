@@ -164,6 +164,40 @@ float LumiSmoothAO(float2 uv, float3 normal, float2 ray, float depth, float2 uvP
     return occ * (2.45 * invN);
 }
 
+// the horizon / hemisphere methods against our own surface plane: how much is covered (0 = nothing).
+// A function of its own, so that its [branch]es are not inside the [branch] on the method: with the settings as
+// constants (upload) the compiler drops that one and hands its attribute to them ("duplicate attribute branch")
+float LumiPlaneAO(float3 posWS, float3 N, float2 uv0, float eyeDepth, float R, float noise, int n, bool mid, bool multi)
+{
+    float3 pV = LumiPlaneNormalVS(N);
+    float pixPerM = _ScreenParams.y * 0.5 * LumiProjScaleY() / max(eyeDepth, 0.05);
+    {
+        // early out: 4 depth reads around the pixel. When nothing there is in front of our own surface plane
+        // (open, flat areas: most of the screen) no sample can be occluded either.
+        float rPix = R * max(multi ? max(_SSAOFarScale, 1.0) : 1.0, mid ? max(_SSAOMidScale, 1.0) : 1.0) * 0.6 * pixPerM;
+        float2 px = max(rPix, 1.0) / _ScreenParams.xy;
+        const float2 offs[4] = { float2(1, 0.7), float2(-1, -0.7), float2(-0.7, 1), float2(0.7, -1) };
+        float occl = 0;
+        [unroll] for (int k = 0; k < 4; k++)
+        {
+            float2 uvS = saturate(uv0 + px * offs[k]);
+            occl = max(occl, LumiPlaneDepth(pV, uv0, eyeDepth, uvS) - LumiSampleSceneEyeDepth(uvS));
+        }
+        [branch] if (occl < 0.004 * lumiAvatarScale) return 0;
+    }
+    float3 t = normalize(cross(N, abs(N.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0)));
+    float3 b = cross(N, t);
+    float softD = max(0.01 * _SSAOSoftness / 0.35, 0.001) * lumiAvatarScale;   // 0.35 = 1 cm, the original range
+    float softH = 0.1 + lerp(0.1, 1.5, _SSAOSoftness);
+    // multi scale: near (the base radius), mid and far passes, each weighted; the wider ones only cost when used
+    float o = _SSAONearWeight * LumiSSAOPass(posWS, N, t, b, uv0, pV, eyeDepth, R, noise, n, softD, softH, pixPerM);
+    [branch] if (mid)
+        o += _SSAOMidWeight * LumiSSAOPass(posWS, N, t, b, uv0, pV, eyeDepth, R * _SSAOMidScale, frac(noise + 0.25), n, softD, softH, pixPerM);
+    [branch] if (multi)
+        o += _SSAOFarWeight * LumiSSAOPass(posWS, N, t, b, uv0, pV, eyeDepth, R * _SSAOFarScale, frac(noise + 0.5), n, softD, softH, pixPerM);
+    return o;
+}
+
 float LumiSSAO(float3 posWS, float3 N, float eyeDepth, float2 pixel, float validity, float mask)
 {
 #if defined(_LUMI_SSAO)
@@ -194,35 +228,7 @@ float LumiSSAO(float3 posWS, float3 N, float eyeDepth, float2 pixel, float valid
         if (mid) o += _SSAOMidWeight * LumiSmoothAO(uv0, nV, ray, eyeDepth, uvPerM, R * _SSAOMidScale, float2(-turn.y, turn.x), n);
         if (multi) o += _SSAOFarWeight * LumiSmoothAO(uv0, nV, ray, eyeDepth, uvPerM, R * _SSAOFarScale, -turn, n);
     }
-    else
-    {
-        float3 pV = LumiPlaneNormalVS(N);
-        float pixPerM = _ScreenParams.y * 0.5 * LumiProjScaleY() / max(eyeDepth, 0.05);
-        {
-            // early out: 4 depth reads around the pixel. When nothing there is in front of our own surface plane
-            // (open, flat areas: most of the screen) no sample can be occluded either.
-            float rPix = R * max(multi ? max(_SSAOFarScale, 1.0) : 1.0, mid ? max(_SSAOMidScale, 1.0) : 1.0) * 0.6 * pixPerM;
-            float2 o = max(rPix, 1.0) / _ScreenParams.xy;
-            const float2 offs[4] = { float2(1, 0.7), float2(-1, -0.7), float2(-0.7, 1), float2(0.7, -1) };
-            float occl = 0;
-            [unroll] for (int k = 0; k < 4; k++)
-            {
-                float2 uvS = saturate(uv0 + o * offs[k]);
-                occl = max(occl, LumiPlaneDepth(pV, uv0, eyeDepth, uvS) - LumiSampleSceneEyeDepth(uvS));
-            }
-            [branch] if (occl < 0.004 * lumiAvatarScale) return 1;
-        }
-        float3 t = normalize(cross(N, abs(N.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0)));
-        float3 b = cross(N, t);
-        float softD = max(0.01 * _SSAOSoftness / 0.35, 0.001) * lumiAvatarScale;   // 0.35 = 1 cm, the original range
-        float softH = 0.1 + lerp(0.1, 1.5, _SSAOSoftness);
-        // multi scale: near (the base radius), mid and far passes, each weighted; the wider ones only cost when used
-        o = _SSAONearWeight * LumiSSAOPass(posWS, N, t, b, uv0, pV, eyeDepth, R, noise, n, softD, softH, pixPerM);
-        [branch] if (mid)
-            o += _SSAOMidWeight * LumiSSAOPass(posWS, N, t, b, uv0, pV, eyeDepth, R * _SSAOMidScale, frac(noise + 0.25), n, softD, softH, pixPerM);
-        [branch] if (multi)
-            o += _SSAOFarWeight * LumiSSAOPass(posWS, N, t, b, uv0, pV, eyeDepth, R * _SSAOFarScale, frac(noise + 0.5), n, softD, softH, pixPerM);
-    }
+    else o = LumiPlaneAO(posWS, N, uv0, eyeDepth, R, noise, n, mid, multi);
     // view angle correction: surfaces seen edge on catch their own neighbours as occluders and turn too dark
     o *= lerp(1.0, smoothstep(0.0, 0.45, saturate(nV.z)), _SSAOViewFix);
 

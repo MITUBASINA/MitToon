@@ -29,6 +29,10 @@ namespace MitToon.Editor
         MaterialEditor proxyEditor;
         Material proxySource;
         int baseIndex;
+        // the scratch copy as the selected materials last got it
+        Dictionary<string, object> known;
+        Shader knownShader;
+        int knownQueue, knownCrc;
 
         // fake shadow
         int faceIndex, hairIndex;
@@ -42,10 +46,15 @@ namespace MitToon.Editor
         {
             var w = GetWindow<MitToonAvatarBatch>("MitToon Batch");
             w.minSize = new Vector2(420, 480);
-            if (Selection.activeGameObject != null) w.SetAvatar(Selection.activeGameObject.transform.root.gameObject);
+            if (Selection.activeGameObject != null) w.SetAvatar(MitToonSceneUtil.AvatarRoot(Selection.activeGameObject.transform).gameObject);
         }
 
-        void OnDisable() => DropProxy();
+        void OnEnable() => Undo.undoRedoPerformed += OnUndo;
+        void OnDisable() { Undo.undoRedoPerformed -= OnUndo; DropProxy(); }
+        // undo puts the scratch copy and the materials back together: nothing to hand on
+        void OnUndo() { if (proxy != null) { Remember(); RebuildEditor(); Repaint(); } }
+        // the preset and ⋮ menus change the scratch copy outside of OnGUI
+        void OnInspectorUpdate() { if (tab == 1 && proxy != null && proxy.ComputeCRC() != knownCrc) Repaint(); }
         void OnFocus() { if (avatar != null) Rescan(); }
 
         void SetAvatar(GameObject go)
@@ -95,7 +104,7 @@ namespace MitToon.Editor
                 var go = (GameObject)EditorGUILayout.ObjectField(T("アバター", "Avatar"), avatar, typeof(GameObject), true);
                 if (EditorGUI.EndChangeCheck()) SetAvatar(go);
                 if (GUILayout.Button(T("選択中", "Selection"), GUILayout.Width(70)) && Selection.activeGameObject != null)
-                    SetAvatar(Selection.activeGameObject.transform.root.gameObject);
+                    SetAvatar(MitToonSceneUtil.AvatarRoot(Selection.activeGameObject.transform).gameObject);
             }
             if (avatar == null)
             {
@@ -199,10 +208,11 @@ namespace MitToon.Editor
             }
             foreach (var kv in map)
             {
-                var notes = MitToonCompatConverter.Convert(kv.Value);
+                var notes = MitToonCompatConverter.Convert(kv.Value, false);
                 EditorUtility.SetDirty(kv.Value);
                 if (notes.Count > 0) { noted++; Debug.Log("MitToon: " + kv.Value.name + "\n  " + string.Join("\n  ", notes), kv.Value); }
             }
+            MitToonShadowLight.EnablePCSSWhereShadowLight(map.Values.ToArray());
             AssetDatabase.SaveAssets();
             Debug.Log($"MitToon: {map.Count} 個のマテリアルを変換しました" + (noted > 0 ? $" (うち {noted} 個は一部の設定に近い値を使っています。詳細は上のログ)" : ""));
             Rescan();
@@ -221,12 +231,11 @@ namespace MitToon.Editor
             EditorGUILayout.HelpBox(T($"下のインスペクターで変更した項目だけが、選択中の {mats.Count} 個のマテリアルすべてに反映されます。表示している値は基準のマテリアルのものです。元に戻すには Ctrl+Z を使ってください。",
                                       $"Only what you change in the inspector below is applied to all {mats.Count} selected materials. The values shown are the base material's. Undo with Ctrl+Z."), MessageType.Info);
             baseIndex = Mathf.Clamp(baseIndex, 0, mats.Count - 1);
-            baseIndex = EditorGUILayout.Popup(T("基準のマテリアル", "Base Material"), baseIndex, mats.Select(m => m.name).ToArray());
+            baseIndex = EditorGUILayout.Popup(T("基準のマテリアル", "Base Material"), baseIndex, Names(mats));
             if (proxy == null || proxySource != mats[baseIndex]) MakeProxy(mats[baseIndex]);
 
-            var before = Snapshot(proxy);
-            var shaderBefore = proxy.shader;
-            int queueBefore = proxy.renderQueue;
+            var ev = Event.current.type;
+            if (ev == EventType.Layout) ApplyChanges(mats);   // what a menu changed since the last event
             try
             {
                 EditorGUILayout.Space(4);
@@ -235,7 +244,7 @@ namespace MitToon.Editor
             finally
             {
                 // also runs when the inspector leaves the GUI early (outline / tessellation switches)
-                ApplyChanges(mats, before, shaderBefore, queueBefore);
+                if (ev != EventType.Layout && ev != EventType.Repaint) ApplyChanges(mats);
             }
         }
 
@@ -244,7 +253,20 @@ namespace MitToon.Editor
             DropProxy();
             proxySource = src;
             proxy = new Material(src) { name = src.name + " (batch)", hideFlags = HideFlags.DontSave };
+            RebuildEditor();
+            Remember();
+        }
+
+        // a new inspector for the scratch copy (its shader may have changed)
+        void RebuildEditor()
+        {
+            if (proxyEditor != null) DestroyImmediate(proxyEditor);
             proxyEditor = (MaterialEditor)UnityEditor.Editor.CreateEditor(proxy);
+        }
+
+        void Remember()
+        {
+            known = Snapshot(proxy); knownShader = proxy.shader; knownQueue = proxy.renderQueue; knownCrc = proxy.ComputeCRC();
         }
 
         void DropProxy()
@@ -276,17 +298,36 @@ namespace MitToon.Editor
             return d;
         }
 
-        void ApplyChanges(List<Material> mats, Dictionary<string, object> before, Shader shaderBefore, int queueBefore)
+        // Gem and Fur are one file each: no outline, tessellation, Lite or 2 pass version
+        static bool Special(Shader s) => s != null && (s.name == MitToonShaderGUI.GemShader || s.name == MitToonShaderGUI.FurShader);
+
+        void ApplyChanges(List<Material> mats)
         {
-            if (proxy == null) return;
+            if (proxy == null || known == null) return;
+            var before = known;
+            var shaderBefore = knownShader;
+            int queueBefore = knownQueue;
             var after = Snapshot(proxy);
-            var changed = after.Where(kv => !before.TryGetValue(kv.Key, out var b) || !Equals(b, kv.Value)).Select(kv => kv.Key).ToList();
             bool shaderChanged = proxy.shader != shaderBefore;
             bool queueChanged = proxy.renderQueue != queueBefore;
+            // settings only the new shader has (the outline's, Fur's) count when they differ from its defaults
+            var fresh = new Dictionary<string, object>();
+            if (shaderChanged)
+            {
+                var d = new Material(proxy.shader);
+                MitToonShaderGUI.EnsureFurNoise(d);
+                fresh = Snapshot(d);
+                DestroyImmediate(d);
+            }
+            var changed = after.Where(kv => !(before.TryGetValue(kv.Key, out var b) || fresh.TryGetValue(kv.Key, out b)) || !Equals(b, kv.Value)).Select(kv => kv.Key).ToList();
+            Remember();
             if (changed.Count == 0 && !shaderChanged && !queueChanged) return;
 
             var targets = mats.Where(m => m != null).ToArray();
             Undo.RecordObjects(targets, "MitToon Batch Edit");
+            // to Gem / Fur: all of them; back: those that are
+            if (shaderChanged && Special(proxy.shader)) MitToonShaderGUI.SwitchShader(targets, proxy.shader.name);
+            else if (shaderChanged && Special(shaderBefore)) MitToonShaderGUI.SwitchShader(targets.Where(m => Special(m.shader)).ToArray(), MitToonShaderGUI.BaseShaderName);
             bool outlineChanged = shaderChanged && MitToonShaderGUI.IsOutlineShader(proxy.shader) != MitToonShaderGUI.IsOutlineShader(shaderBefore);
             bool tessChanged = shaderChanged && MitToonShaderGUI.IsTessShader(proxy.shader) != MitToonShaderGUI.IsTessShader(shaderBefore);
             bool liteChanged = shaderChanged && MitToonShaderGUI.IsLiteShader(proxy.shader) != MitToonShaderGUI.IsLiteShader(shaderBefore);
@@ -308,27 +349,21 @@ namespace MitToon.Editor
                             break;
                     }
                 }
-                if (outlineChanged || tessChanged || modeChanged || liteChanged)
+                if (!Special(m.shader) && (outlineChanged || tessChanged || modeChanged || liteChanged))
                 {
                     bool outline = outlineChanged ? MitToonShaderGUI.IsOutlineShader(proxy.shader) : MitToonShaderGUI.IsOutlineShader(m.shader);
                     bool tess = tessChanged ? MitToonShaderGUI.IsTessShader(proxy.shader) : MitToonShaderGUI.IsTessShader(m.shader);
                     bool two = m.HasProperty("_RenderMode") && MitToonShaderGUI.IsTwoPassMode(Mathf.RoundToInt(m.GetFloat("_RenderMode")));
                     bool lite = liteChanged ? MitToonShaderGUI.IsLiteShader(proxy.shader) : MitToonShaderGUI.IsLiteShader(m.shader);
                     var s = Shader.Find(MitToonShaderGUI.ShaderNameFor(outline, two, tess && !lite, lite));
-                    int q = m.renderQueue;
-                    if (s != null && s != m.shader) { m.shader = s; m.renderQueue = q; }
+                    if (s != null && s != m.shader) MitToonShaderGUI.ChangeShader(m, s);
                 }
                 if (modeChanged) MitToonShaderGUI.ApplyRenderMode(m, true);
-                if (queueChanged) m.renderQueue = proxy.renderQueue;
+                else if (queueChanged && !shaderChanged) m.renderQueue = proxy.renderQueue;   // (a new mode or shader brings its own)
                 MitToonShaderGUI.SyncKeywords(m);
                 EditorUtility.SetDirty(m);
             }
-            if (shaderChanged)
-            {
-                // the inspector of the scratch copy has to be rebuilt for the new shader
-                if (proxyEditor != null) DestroyImmediate(proxyEditor);
-                proxyEditor = (MaterialEditor)UnityEditor.Editor.CreateEditor(proxy);
-            }
+            if (shaderChanged) RebuildEditor();
         }
 
         // ------------------------------------------------------------------ fake shadow
@@ -344,7 +379,7 @@ namespace MitToon.Editor
             var rs = Renderers().Where(r => r is SkinnedMeshRenderer || r is MeshRenderer).ToArray();
             if (rs.Length == 0) { EditorGUILayout.HelpBox(T("メッシュがありません。", "No meshes."), MessageType.None); return; }
             hairIndex = Mathf.Clamp(hairIndex, 0, rs.Length - 1);
-            hairIndex = EditorGUILayout.Popup(T("髪のメッシュ", "Hair Mesh"), hairIndex, rs.Select(r => r.name).ToArray());
+            hairIndex = EditorGUILayout.Popup(T("髪のメッシュ", "Hair Mesh"), hairIndex, Names(rs));
             var hair = rs[hairIndex];
             var mesh = MeshOf(hair);
             bool already = hair.sharedMaterials.Any(m => m != null && m.shader != null && m.shader.name == MitToonCompatConverter.FakeShadowShaderName);
@@ -359,19 +394,19 @@ namespace MitToon.Editor
             var mt = entries.Where(e => e.kind == Kind.MitToon).Select(e => e.mat).ToList();
             if (mt.Count == 0) { EditorGUILayout.HelpBox(T("MitToon のマテリアルがありません。先に変換してください。", "No MitToon material yet; convert first."), MessageType.None); return; }
             faceIndex = Mathf.Clamp(faceIndex, 0, mt.Count - 1);
-            faceIndex = EditorGUILayout.Popup(T("顔のマテリアル", "Face Material"), faceIndex, mt.Select(m => m.name).ToArray());
+            faceIndex = EditorGUILayout.Popup(T("顔のマテリアル", "Face Material"), faceIndex, Names(mt));
             stencilRef = EditorGUILayout.IntSlider(T("ステンシル参照値", "Stencil Ref"), stencilRef, 1, 255);
             var face = mt[faceIndex];
-            bool ok = Mathf.RoundToInt(face.GetFloat("_StencilRef")) == stencilRef && Mathf.RoundToInt(face.GetFloat("_StencilPass")) == (int)StencilOp.Replace;
+            bool ok = Mathf.RoundToInt(face.GetFloat("_StencilRef")) == stencilRef && Mathf.RoundToInt(face.GetFloat("_StencilPass")) == (int)StencilOp.Replace
+                      && Mathf.RoundToInt(face.GetFloat("_StencilWriteMask")) == 255;
             if (ok) EditorGUILayout.HelpBox(T("この顔のマテリアルは設定済みです。", "This face material is already set."), MessageType.None);
             if (GUILayout.Button(T("顔とフェイクシャドウのステンシルを合わせる", "Match the stencil of face and fake shadows")))
             {
                 var all = new List<Material> { face };
                 all.AddRange(fakes.Where(m => KindOf(m) == Kind.FakeShadow));
                 Undo.RecordObjects(all.ToArray(), "MitToon Fake Shadow Stencil");
-                face.SetFloat("_StencilRef", stencilRef);
-                face.SetFloat("_StencilComp", (float)CompareFunction.Always);
-                face.SetFloat("_StencilPass", (float)StencilOp.Replace);
+                MitToonShaderGUI.SetStencilMode(face, "_Stencil", 1, stencilRef);   // writer (masks included: the "outside only" 2nd outline narrows them)
+                MitToonShaderGUI.SyncKeywords(face);
                 EditorUtility.SetDirty(face);
                 foreach (var f in all.Skip(1))
                 {
@@ -410,7 +445,20 @@ namespace MitToon.Editor
         static string Safe(string s)
         {
             foreach (var c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_');
-            return s;
+            s = s.Trim().TrimEnd('.', ' ');   // Windows drops these from a folder name
+            return s.Length > 0 ? s : "_";
+        }
+
+        // popup entries: "/" would open a submenu, and entries of the same name become one
+        static string[] Names(IEnumerable<Object> objects)
+        {
+            var used = new HashSet<string>();
+            return objects.Select(o =>
+            {
+                string n = o.name.Replace('/', '_'), u = n;
+                for (int i = 2; !used.Add(u); i++) u = n + " (" + i + ")";
+                return u;
+            }).ToArray();
         }
 
         static string EnsureFolder(string path)

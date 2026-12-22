@@ -101,6 +101,8 @@ namespace MitToon.Editor
             rows = Mathf.CeilToInt(count / (float)cols);
             float scale = Mathf.Min(1f, MaxSheet / (float)(cols * w), MaxSheet / (float)(rows * h));
             int cw = Mathf.Max(1, Mathf.FloorToInt(w * scale)), ch = Mathf.Max(1, Mathf.FloorToInt(h * scale));
+            // DXT / BC7 need sides in steps of 4, otherwise the sheet stays uncompressed (4 times the memory); tiny frames stay exact
+            if (Mathf.Min(cw, ch) >= 32) { cw &= ~3; ch &= ~3; }
             var px = new Color32[cols * cw * rows * ch];
             int W = cols * cw;
             for (int k = 0; k < count; k++)

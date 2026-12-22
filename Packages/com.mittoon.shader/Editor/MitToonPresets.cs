@@ -22,10 +22,7 @@ namespace MitToon.Editor
         static void Sw(Material m, string name)
         {
             var sh = Shader.Find(name);
-            if (sh == null || m.shader == sh) return;
-            int q = m.renderQueue == m.shader.renderQueue ? -1 : m.renderQueue;
-            m.shader = sh;
-            m.renderQueue = q;
+            if (sh != null && m.shader != sh) MitToonShaderGUI.ChangeShader(m, sh);
         }
         static void Glass(Material m, float facet, float blur, float disp, float thick)
         {
@@ -77,7 +74,7 @@ namespace MitToon.Editor
             "_ToonAmount", "_ShadowBorder", "_ShadowBlur", "_Shadow2ndBlur", "_Shadow2ndColor", "_ShadowBorderColor", "_ShadowBorderRange",
             "_ShadowColor", "_ShadowEnvStrength", "_LightMinLimit", "_LightMaxLimit", "_SpecularToony", "_SpecularStrength", "_EnvReflStrength",
             "_UseRim", "_RimMode", "_RimFresnelPower", "_RimBorder", "_RimBlur", "_RimLightDir", "_RimShadowMask", "_RimColor",
-            "_RimDepthWidth", "_RimDepthThreshold", "_UseSSAO", "_SSAOStrength", "_SSAODirect", "_SSAOColor",
+            "_RimDepthWidth", "_RimDepthThreshold", "_UseSSAO", "_SSAOStrength", "_SSAODirect",
             "_UseSoftShadow", "_ShadowSmoothness", "_UseContactShadow", "_UseDepthShadow", "_DepthShadowWidth", "_DepthShadowStrength",
             "_AmbientFlatten", "_HybridAmount", "_HybridLitGradient", "_HybridShadeVolume", "_HybridEnvTint",
             "_RichWrap", "_RichTerminatorColor", "_RichColorDepth", "_RichShadowSaturation", "_RichSoftSpec", "_RichSoftSpecRoughness",
@@ -99,7 +96,11 @@ namespace MitToon.Editor
                 else if (t == UnityEngine.Rendering.ShaderPropertyType.Float || t == UnityEngine.Rendering.ShaderPropertyType.Range)
                     m.SetFloat(n, sh.GetPropertyDefaultFloatValue(i));
             }
+            // left by "classic" of earlier versions: a matcap without an image, it only adds white
+            if (m.HasProperty("_MatCapTex") && m.GetTexture("_MatCapTex") == null && m.GetFloat("_MatCapBlend") == 1 && m.GetColor("_MatCapColor") == ClassicSphere)
+                F(m, "_UseMatCap", 0);
         }
+        static readonly Color ClassicSphere = new Color(1, 1, 1, 0.6f);
 
         public static readonly Preset[] All =
         {
@@ -190,7 +191,9 @@ namespace MitToon.Editor
                 ResetStyle(m);
                 F(m, "_LightColorMode", 2);
                 F(m, "_ToonAmount", 1); F(m, "_ShadowBlur", 0.08f); C(m, "_ShadowColor", new Color(0.86f, 0.82f, 0.88f));
-                F(m, "_SpecularToony", 0.5f); F(m, "_UseMatCap", 1); F(m, "_MatCapBlend", 1); C(m, "_MatCapColor", new Color(1, 1, 1, 0.6f));
+                F(m, "_SpecularToony", 0.5f);
+                // the sphere needs an image: an empty matcap is plain white
+                if (m.HasProperty("_MatCapTex") && m.GetTexture("_MatCapTex") != null) { F(m, "_UseMatCap", 1); F(m, "_MatCapBlend", 1); C(m, "_MatCapColor", ClassicSphere); }
                 F(m, "_UseRim", 0);
                 Grade(m, 0, 0, 1, 1, 0);
             }},
@@ -334,10 +337,15 @@ namespace MitToon.Editor
             new Preset { id = "crystal", category = Fx, jp = "水晶 (厚く強い屈折)", en = "Crystal (thick, strong bend)", apply = m => { Glass(m, 0.3f, 0, 0.08f, 10); F(m, "_RefractIOR", 1.9f); F(m, "_GemInnerReflect", 0.4f); F(m, "_GemAbsorb", 0.5f); } },
             new Preset { id = "furshort", category = Fx, jp = "ファー (短毛)", en = "Fur (short)", apply = m => Fur(m, 0.008f, 2, 1, 0.15f, 0.05f, 0.2f, 2) },
             new Preset { id = "furlong", category = Fx, jp = "ファー (長毛 / ふさふさ)", en = "Fur (long, fluffy)", apply = m => Fur(m, 0.03f, 3, 1, 0.4f, 0.2f, 0.4f, 2) },
-            new Preset { id = "furback", category = Fx, jp = "通常の MitToon に戻す", en = "Back to MitToon", apply = m => Sw(m, MitToonShaderGUI.BaseShaderName) },
+            new Preset { id = "furback", category = Fx, jp = "通常の MitToon に戻す", en = "Back to MitToon", apply = m => { if (MitToonShaderGUI.IsGem(m) || MitToonShaderGUI.IsFur(m)) Sw(m, MitToonShaderGUI.BaseShaderName); } },
             new Preset { id = "alsubtle", category = Fx, jp = "AudioLink: さりげなく (リムだけ脈打つ)", en = "AudioLink: subtle (rim pulse only)", apply = m => AL(m, 0, 0.8f, 0, 0, 0) },
             new Preset { id = "alparty", category = Fx, jp = "AudioLink: ノリノリ (色・ふくらみ・輪郭線)", en = "AudioLink: party (hue, bounce, outline)", apply = m => AL(m, 1, 1.5f, 0.25f, 0.4f, 1) },
-            new Preset { id = "aloff", category = Fx, jp = "AudioLink: 反応を切る", en = "AudioLink: reactions off", apply = m => AL(m, m.HasProperty("_ALStrength") ? m.GetFloat("_ALStrength") : 1, 0, 0, 0, 0) },
+            new Preset { id = "aloff", category = Fx, jp = "AudioLink: 反応を切る", en = "AudioLink: reactions off", apply = m =>
+            {
+                // its own glow, if it was in use, stays
+                F(m, "_ALReactRim", 0); F(m, "_ALReactHue", 0); F(m, "_ALReactBounce", 0); F(m, "_ALReactOutline", 0);
+                if (m.HasProperty("_ALStrength") && m.GetFloat("_ALStrength") <= 0) F(m, "_UseALSolo", 0);
+            }},
 
             // ---------------------------------------------------------------- performance first
             new Preset { id = "litebalance", category = Light, jp = "バランス (見た目をほぼ保って軽く)", en = "Balanced (lighter, look kept)", apply = m =>
@@ -349,6 +357,7 @@ namespace MitToon.Editor
             new Preset { id = "litemax", category = Light, jp = "最軽量 (画面効果をすべてオフ)", en = "Lightest (all screen effects off)", apply = m =>
             {
                 F(m, "_UseSSAO", 0); F(m, "_UseSoftShadow", 0); F(m, "_UseContactShadow", 0); F(m, "_UseDepthShadow", 0); F(m, "_UseOffsetRim", 0);
+                F(m, "_RimMode", 0); F(m, "_RichAmbientRimMode", 0);   // the depth rim becomes the plain one
                 F(m, "_NoiseBlur", 0); F(m, "_PCSSSamples", 8); F(m, "_LVLite", 1); F(m, "_FurLayerNum", 1); F(m, "_FurLodDistance", 4);
             }},
             new Preset { id = "litefar", category = Light, jp = "遠くで軽く (近くは高画質)", en = "Light When Far (full quality up close)", apply = m =>
@@ -359,25 +368,34 @@ namespace MitToon.Editor
             // ---------------------------------------------------------------- stencil
             new Preset { id = "stencileye", category = Stencil, jp = "前髪透け: 目・眉 側", en = "Hair see-through: eyes / brows", apply = m =>
             {
-                St(m, 47, 8, 2); m.renderQueue = 2001;
+                St(m, 1, 47); m.renderQueue = 2001;
             }},
             new Preset { id = "stencilhair", category = Stencil, jp = "前髪透け: 前髪 側", en = "Hair see-through: bangs", apply = m =>
             {
-                St(m, 47, 6, 0); m.renderQueue = 2002;
+                St(m, 2, 47); m.renderQueue = Mathf.Max(MitToonShaderGUI.ModeQueue(m), 2002);   // cutout / transparent bangs keep their later queue
             }},
             new Preset { id = "stencilreset", category = Stencil, jp = "ステンシル解除", en = "Reset stencil", apply = m =>
             {
-                St(m, 0, 8, 0); m.renderQueue = -1;
+                St(m, 0, 0); m.renderQueue = MitToonShaderGUI.ModeQueue(m);
             }},
         };
 
-        // the normal, outline and transparent stencils together (they were one before the split)
-        static void St(Material m, float r, float comp, float pass) { foreach (var g in new[] { "_Stencil", "_OutlineStencil", "_PreStencil" }) { F(m, g + "Ref", r); F(m, g + "Comp", comp); F(m, g + "Pass", pass); } F(m, "_StencilSplit", 1); }
-        public static void Apply(Material m, string id)
+        // the normal, outline and transparent stencils together (they were one before the split); mode: 0 off, 1 writer, 2 reader
+        static void St(Material m, int mode, float r)
         {
-            foreach (var p in All) if (p.id == id) p.apply(m);
-            MitToonShaderGUI.SyncKeywords(m);
-            MitToonShadowLight.EnablePCSSWhereShadowLight(new[] { m });   // keep the avatar's shadow light working
+            foreach (var g in MitToonShaderGUI.StencilGroups) MitToonShaderGUI.SetStencilMode(m, g, mode, r);
+            F(m, "_StencilSplit", 1);
+        }
+        public static void Apply(Material m, string id) => Apply(new[] { m }, id);
+        public static void Apply(Material[] mats, string id)
+        {
+            foreach (var m in mats)
+            {
+                foreach (var p in All) if (p.id == id) p.apply(m);
+                MitToonShaderGUI.SyncKeywords(m);
+                UnityEditor.EditorUtility.SetDirty(m);
+            }
+            MitToonShadowLight.EnablePCSSWhereShadowLight(mats);   // keep the avatar's shadow light working (one look at the scene for all)
         }
     }
 }

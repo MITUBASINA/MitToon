@@ -372,6 +372,10 @@ float4 fragBase(v2f i, float facing : VFACE) : SV_Target
     LumiInputData d = LumiBuildInput(i, facing > 0 ? 1 : -1);
     LumiNearDither(d);
     LumiSurface s = LumiInitSurface(d);
+#if defined(_ALPHABLEND_ON) || defined(_ALPHAPREMULTIPLY_ON)
+    // fully transparent: nothing to see, but its depth would hide the see through parts drawn later behind it
+    clip((LUMI_REALISTIC ? s.alpha : LumiFresnelAlpha(s.alpha, saturate(dot(s.N, d.viewDirWS)))) - 0.001);
+#endif
     lumiPixel = d.pixelPos;
 #if defined(LUMI_FX_READ)
     lumiFXUse = LumiFXActive() && _DebugView < 10.5;   // (the contact shadow debug views need the terms computed here)
@@ -389,8 +393,8 @@ float4 fragBase(v2f i, float facing : VFACE) : SV_Target
     lumiPointDir = i.vlightDir;
     lumiPointLum = i.vlight.a;
     lumiPointReady = 1;
-#if defined(_LUMI_COMPAT) && defined(VERTEXLIGHT_ON)
-    lumiCompatVL = i.vlight.rgb;
+#if defined(_LUMI_COMPAT)
+    lumiCompatVL = i.vlight.rgb;   // 0 without vertex lights (VERTEXLIGHT_ON can not be asked here, see v2f)
 #endif
 #endif
 
@@ -439,6 +443,9 @@ float4 fragBase(v2f i, float facing : VFACE) : SV_Target
     col.rgb = LumiDistanceFade(col.rgb, d, false);
     col.rgb = LumiFinalGrade(col.rgb, false);
     LUMI_APPLY_FOG(i, col);
+#if defined(LUMI_FIRST_PASS)
+    if (_FadePass > 0.5) col.a *= _FadeAlpha;   // stencil fade: see through where the writer is
+#endif
     col = LumiOutputAlpha(col);
     return col;
 }
@@ -661,6 +668,7 @@ float4 fragAdd(v2f i, float facing : VFACE) : SV_Target
     c.litLight = l.color;
     c.rampLit = 1;
 
+    if (!LUMI_REALISTIC) s.alpha = LumiFresnelAlpha(s.alpha, c.NoV);   // as the base pass, or added lights show on edges that faded out
     float4 col = float4(LumiShadeAdditional(s, d, c, l), s.alpha);
     col.rgb = LumiDistanceFade(col.rgb, d, true);
     col.rgb = LumiFinalGrade(col.rgb, true);
@@ -671,6 +679,11 @@ float4 fragAdd(v2f i, float facing : VFACE) : SV_Target
     col.a = _AlphaToMask > 0.5 ? col.a : 0;
 #elif !defined(_ALPHABLEND_ON) && !defined(_ALPHAPREMULTIPLY_ON)
     col.a = 0;
+#endif
+#if defined(_ALPHABLEND_ON)
+    // Max ignores the blend factors, One leaves the alpha out (lilToon's way, kept by the conversion): the alpha goes in
+    // here, with lilToon's boost, or added lights would show on fully transparent parts
+    if (_BlendOpAdd > 3.5 || _SrcBlendAdd < 1.5) col.rgb *= saturate(col.a * 10.0);
 #endif
     if (abs(_DstBlendAdd - 5) < 0.5) col.a = 1;   // Blend One SrcAlpha (shadow light support): plain add
     return col;
@@ -697,7 +710,8 @@ struct v2fOutline
     UNITY_VERTEX_OUTPUT_STEREO
 };
 
-v2fOutline LumiOutlineVertex(appdata v, float widthCm, float zBiasCm, float behind)
+// lit: the pixel shader reads the outline's lighting (lighting amount or highlight above 0)
+v2fOutline LumiOutlineVertexOn(appdata v, float widthCm, float zBiasCm, float behind, bool lit)
 {
     v2fOutline o;
     UNITY_INITIALIZE_OUTPUT(v2fOutline, o);
@@ -747,7 +761,7 @@ v2fOutline LumiOutlineVertex(appdata v, float widthCm, float zBiasCm, float behi
     posWS -= toCam * (zBiasCm * 0.01 * sc + width * behind);
     o.posWS = posWS;
     o.pos = LumiPerspectiveRemoval(UnityWorldToClipPos(posWS));
-    if (width <= 0 || LumiHidden(v)) o.pos = LUMI_NAN4; // degenerate: no outline
+    if (width <= 0) o.pos = LUMI_NAN4; // degenerate: no outline
     o.uv0 = v.uv0;
     o.normalWS = nWS;
     o.screenPos = ComputeScreenPos(o.pos);
@@ -772,17 +786,26 @@ v2fOutline LumiOutlineVertex(appdata v, float widthCm, float zBiasCm, float behi
     }
 #endif
     LUMI_TRANSFER_FOG(o, o.pos);
+    [branch] if (lit)
     {
         // lighting per vertex: the outline is thin, per pixel it repeated the whole ambient analysis
         float4 p0, p1, p2;
         LumiLVVertex(posWS, nWS, p0, p1, p2);
         LumiSetupAmbient(p0, p1, p2, posWS, nWS, 0, 0, 0, false);
         LumiLight ml = LumiGetMainLight();
+#if defined(_LUMI_COMPAT)
+        // lilToon mode: the same light as on the body. Its outline knows no light direction: the highlight is on the top
+        float3 L, ind;
+        lumiCompatVL = LumiCompatVertexLights(posWS);
+        LumiCompatLight(ml, posWS, L, o.light, ind);
+        o.lightDir = float3(0, 1, 0);
+#else
         LumiGI gi = LumiGatherGI(ml.color, posWS);
         float3 mc = LumiKeepChroma(ml.color, gi.lightChromaKeep);
         float3 dir = ml.direction * LumiLuminance(mc) + gi.dirHint + float3(0, 0.001, 0);
         o.light = LumiLimitLight(mc + gi.autoKey + LumiGIIrradiance(gi, normalize(dir) * _SHSoftness));
         o.lightDir = dir;
+#endif
     }
     UNITY_TRANSFER_SHADOW(o, v.uv1);
 #if defined(SHADOWS_SCREEN) && !defined(UNITY_NO_SCREENSPACE_SHADOWS)
@@ -791,10 +814,27 @@ v2fOutline LumiOutlineVertex(appdata v, float widthCm, float zBiasCm, float behi
 #endif
     return o;
 }
-v2fOutline vertOutline(appdata v)  { return LumiOutlineVertex(v, _OutlineWidth, _OutlineZBias, 0.0); }
+v2fOutline LumiOutlineVertex(appdata v, float widthCm, float zBiasCm, float behind, bool lit)
+{
+    v2fOutline o;
+    // no depth written or tested: nothing would hide the inside of the hull, it would cover the body (additive: no need to)
+    bool open = (_ZWrite < 0.5 || abs(_ZTest - 3.0) > 1.5) && abs(_RenderMode - 4.0) > 0.5;
+    // no outline here (e.g. the 2nd outline off): skip the vertex work, above all the lighting
+    [branch] if (widthCm <= 0 || open || LumiHidden(v))
+    {
+        UNITY_INITIALIZE_OUTPUT(v2fOutline, o);
+        UNITY_SETUP_INSTANCE_ID(v);
+        UNITY_TRANSFER_INSTANCE_ID(v, o);
+        UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+        o.pos = LUMI_NAN4;
+    }
+    else o = LumiOutlineVertexOn(v, widthCm, zBiasCm, behind, lit);
+    return o;
+}
+v2fOutline vertOutline(appdata v)  { return LumiOutlineVertex(v, _OutlineWidth, _OutlineZBias, 0.0, _OutlineEnableLighting > 0 || _OutlineLitColor.a > 0); }
 // 2nd (outer) outline: drawn outside the 1st one (white + dark double line, glow edge ...)
 // "only outside the body" hides it with the stencil: the 1st outline's Z bias would only push it behind nearby objects (gaps), so only its own applies
-v2fOutline vertOutline2(appdata v) { return LumiOutlineVertex(v, _Outline2Width > 0 ? _OutlineWidth + _Outline2Width : 0, _OutlineZBias * (1.0 - _Outline2Silhouette) + _Outline2ZBias, 1.0); }
+v2fOutline vertOutline2(appdata v) { return LumiOutlineVertex(v, _Outline2Width > 0 ? _OutlineWidth + _Outline2Width : 0, _OutlineZBias * (1.0 - _Outline2Silhouette) + _Outline2ZBias, 1.0, _Outline2EnableLighting > 0); }
 
 #if defined(LUMI_OUTLINE_GS)
 // plane meshes: the normal outline as usual plus a band across each open edge (baked direction). The pass then runs
@@ -844,12 +884,24 @@ void geomOutline(triangle v2fOutline i[3], inout TriangleStream<v2fOutline> s)
 }
 #endif
 
-float4 LumiOutlineColor(v2fOutline i, float4 color, float mainBlend, float lighting, bool highlight)
+float4 LumiOutlineColor(v2fOutline i, float2 uv, float4 color, float mainBlend, float lighting, bool highlight)
 {
-    float2 uv = i.uv0 * _MainTex_ST.xy + _MainTex_ST.zw;
+    // the body's dissolve, near dither and distance fade, so the outline goes with it
+#if defined(_LUMI_DISSOLVE) || defined(_LUMI_DISTFADE)
+    LumiInputData d = (LumiInputData)0;
+    d.posWS = i.posWS; d.uv0 = i.uv0; d.pixelPos = i.pos.xy;
+    d.posOS = mul(unity_WorldToObject, float4(i.posWS, 1)).xyz;
+    LumiSurface fx = (LumiSurface)0;
+    LumiApplyDissolve(d, fx);
+    LumiNearDither(d);
+#endif
     float4 main = LUMI_SAMPLE(_MainTex, uv) * _Color;
 #if defined(_ALPHATEST_ON)
     float cutA = LumiCutoutClip(uv);
+#elif defined(_ALPHABLEND_ON) || defined(_ALPHAPREMULTIPLY_ON)
+    // see through: its own alpha, fading out with the body (solid down to half of the body's alpha)
+    float cutA = color.a * saturate(LumiMaskedAlpha(main.a, uv) * 2.0);
+    clip(cutA - 0.001);
 #else
     float cutA = 1.0;
 #endif
@@ -869,6 +921,9 @@ float4 LumiOutlineColor(v2fOutline i, float4 color, float mainBlend, float light
     }
 
     col.rgb *= lerp(1, i.light, lighting);
+#if defined(_LUMI_DISSOLVE) || defined(_LUMI_DISTFADE)
+    col.rgb = LumiDistanceFade(col.rgb + fx.emission, d, false);
+#endif
 
     col.rgb = LumiFinalGrade(col.rgb, false);
     LUMI_APPLY_FOG(i, col);
@@ -886,18 +941,18 @@ float4 fragOutline(v2fOutline i) : SV_Target
 {
     UNITY_SETUP_INSTANCE_ID(i);
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
-    float2 uv = i.uv0 * _MainTex_ST.xy + _MainTex_ST.zw;
-    float4 col = LumiOutlineColor(i, _OutlineColor * LUMI_SAMPLE(_OutlineTex, LUMI_TF(_OutlineTex, uv)), _OutlineMainBlend, _OutlineEnableLighting, true);
+    float2 uv = LumiMainUV(i.uv0);
+    float4 col = LumiOutlineColor(i, uv, _OutlineColor * LUMI_SAMPLE(_OutlineTex, LUMI_TF(_OutlineTex, uv)), _OutlineMainBlend, _OutlineEnableLighting, true);
     col.rgb += LumiALOutline(i.uv0, i.posWS) + _ALReactOutlineColor.rgb * LumiALLevel(_ALReactOutlineBand);
-    return col;
+    return LumiOutputAlpha(col);
 }
 float4 fragOutline2(v2fOutline i) : SV_Target
 {
     UNITY_SETUP_INSTANCE_ID(i);
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
-    float4 col = LumiOutlineColor(i, _Outline2Color, _Outline2MainBlend, _Outline2EnableLighting, false);
+    float4 col = LumiOutlineColor(i, LumiMainUV(i.uv0), _Outline2Color, _Outline2MainBlend, _Outline2EnableLighting, false);
     col.rgb += LumiALOutline(i.uv0, i.posWS) + _ALReactOutlineColor.rgb * LumiALLevel(_ALReactOutlineBand);
-    return col;
+    return LumiOutputAlpha(col);
 }
 
 // ---------------------------------------------------------------------------
@@ -927,7 +982,7 @@ v2fShadow vertShadow(appdata v)
     {
         float3 L = normalize(UnityWorldSpaceLightDir(posWS));
         float shadowCos = dot(nWS, L);
-        float shadowSine = sqrt(1 - shadowCos * shadowCos);
+        float shadowSine = sqrt(saturate(1 - shadowCos * shadowCos));
         float sc = LumiVertexScale(v.normal);   // (the biases in cm at the avatar's scale)
         posWS -= nWS * (_ShadowCasterNormalBias * 0.01 * sc * shadowSine);
         // push the caster away from the light: small shapes (nose, bangs, folds) stop shadowing the avatar itself,
@@ -954,14 +1009,8 @@ float4 fragShadow(v2fShadow i) : SV_Target
 {
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
 #if defined(_ALPHATEST_ON) || defined(_ALPHABLEND_ON) || defined(_ALPHAPREMULTIPLY_ON) || defined(_LUMI_DISSOLVE)
-    float2 uv = i.uv0 * _MainTex_ST.xy + _MainTex_ST.zw;
-    float a = LUMI_SAMPLE(_MainTex, uv).a * _Color.a;
-    [branch] if (_AlphaMaskMode == 1 || _AlphaMaskMode == 2)
-    {
-        float am = LUMI_SAMPLE(_AlphaMask, LUMI_TF(_AlphaMask, uv)).r;
-        if (_AlphaMaskMode == 1) a = am; else a *= am;
-    }
-    a = saturate(a + _AlphaMaskValue);
+    float2 uv = LumiMainUV(i.uv0);
+    float a = LumiMaskedAlpha(LUMI_SAMPLE(_MainTex, uv).a * _Color.a, uv);
     #if defined(_ALPHATEST_ON)
         clip(LumiCutoutAlpha(uv) - _Cutoff);
     #elif defined(_ALPHABLEND_ON) || defined(_ALPHAPREMULTIPLY_ON)

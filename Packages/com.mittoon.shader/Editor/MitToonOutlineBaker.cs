@@ -109,7 +109,8 @@ namespace MitToon.Editor
         }
 
         // width of the outline per vertex as the shader computes it from the material (mask x vertex color A), or -1 when nothing varies
-        static float[] Widths(Mesh src, Material[] mats, Color[] old)
+        // legacy: baked by a version that did not keep the original alpha, A already is the finished width (never multiplied again)
+        static float[] Widths(Mesh src, Material[] mats, Color[] old, bool legacy)
         {
             var uv = src.uv;
             var w = Enumerable.Repeat(1f, src.vertexCount).ToArray();
@@ -123,14 +124,17 @@ namespace MitToon.Editor
                 float vcw = m.HasProperty("_OutlineVertexColorWidth") ? m.GetFloat("_OutlineVertexColorWidth") : 0;
                 if (tex == null && vcw <= 0) continue;
                 any = true;
+                bool keep = legacy && vcw > 0 && m.GetFloat("_OutlineWidthBaked") > 0.5f;
+                if (keep) Debug.LogWarning("[MitToon] " + src.name + " / " + m.name + ": このメッシュは以前の版でベイクされ、元の頂点カラー A が残っていないため、線の太さは前回のまま保ちました。マスクの変更を反映するには、元のメッシュに戻してからベイクしてください。", m);
+                Vector2 ts = m.GetTextureScale("_OutlineWidthMask"), to = m.GetTextureOffset("_OutlineWidthMask");
                 Texture2D rd = null;
                 if (tex != null && !cache.TryGetValue(tex, out rd)) cache[tex] = rd = Readable(tex);
                 foreach (int i in src.GetTriangles(sub).Distinct())
                 {
                     float x = 1;
-                    if (rd != null && uv.Length == w.Length) x = rd.GetPixelBilinear(uv[i].x, uv[i].y).r;   // like the shader: no tiling
+                    if (rd != null && uv.Length == w.Length) x = rd.GetPixelBilinear(uv[i].x * ts.x + to.x, uv[i].y * ts.y + to.y).r;   // tiling like the shader
                     float a = old.Length == w.Length ? old[i].a : 1f;
-                    w[i] = x * Mathf.Lerp(1, a, vcw);
+                    w[i] = keep ? a : x * Mathf.Lerp(1, a, vcw);
                 }
             }
             foreach (var t in cache.Values) if (t != null) Object.DestroyImmediate(t);
@@ -205,6 +209,41 @@ namespace MitToon.Editor
             return res;
         }
 
+        // The bake replaces the vertex color A by the finished width. The original A is kept in the baked asset's .meta (editor
+        // only, not uploaded), so baking again starts from it instead of multiplying the mask twice.
+        const string AlphaTag = "MitToonOutlineAlpha:";
+        static string PackAlpha(Color[] colors, int count)
+        {
+            var raw = new byte[count * 4];
+            for (int i = 0; i < count; i++) System.BitConverter.GetBytes(colors.Length == count ? colors[i].a : 1f).CopyTo(raw, i * 4);
+            using (var ms = new System.IO.MemoryStream())
+            {
+                using (var z = new System.IO.Compression.DeflateStream(ms, System.IO.Compression.CompressionLevel.Optimal)) z.Write(raw, 0, raw.Length);
+                return AlphaTag + System.Convert.ToBase64String(ms.ToArray());
+            }
+        }
+        // null: nothing kept, or the vertex count changed
+        static float[] OriginalAlpha(Mesh mesh, out string packed)
+        {
+            packed = null;
+            var imp = AssetDatabase.IsMainAsset(mesh) ? AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(mesh)) : null;
+            if (imp == null || imp.userData == null || !imp.userData.StartsWith(AlphaTag)) return null;
+            try
+            {
+                using (var ms = new System.IO.MemoryStream(System.Convert.FromBase64String(imp.userData.Substring(AlphaTag.Length))))
+                using (var z = new System.IO.Compression.DeflateStream(ms, System.IO.Compression.CompressionMode.Decompress))
+                using (var o = new System.IO.MemoryStream())
+                {
+                    z.CopyTo(o);
+                    var raw = o.ToArray();
+                    if (raw.Length != mesh.vertexCount * 4) return null;
+                    packed = imp.userData;
+                    return Enumerable.Range(0, mesh.vertexCount).Select(i => System.BitConverter.ToSingle(raw, i * 4)).ToArray();
+                }
+            }
+            catch (System.Exception) { return null; }
+        }
+
         static int Compare(Vector3Int a, Vector3Int b) => a.x != b.x ? a.x.CompareTo(b.x) : a.y != b.y ? a.y.CompareTo(b.y) : a.z.CompareTo(b.z);
 
         static Mesh Bake(Mesh src, Material[] mats = null, bool tangentMode = false)
@@ -256,8 +295,12 @@ namespace MitToon.Editor
                 }
             }
             var old = src.colors;
+            bool rebake = AssetDatabase.GetAssetPath(src).StartsWith(BakeDir + "/");
+            var alpha0 = OriginalAlpha(src, out var packed);
+            if (alpha0 != null && old.Length == alpha0.Length) for (int i = 0; i < old.Length; i++) old[i].a = alpha0[i];
+            else if (!rebake) packed = PackAlpha(old, verts.Length);
             // the width (mask x vertex color A) averaged over vertices on one position, so UV seams do not tear the outline
-            var widths = mats != null ? Widths(src, mats, old) : null;
+            var widths = mats != null ? Widths(src, mats, old, rebake && alpha0 == null) : null;
             var wsum = new Dictionary<Vector3Int, (float s, int n)>();
             if (widths != null)
                 for (int i = 0; i < verts.Length; i++)
@@ -302,7 +345,7 @@ namespace MitToon.Editor
                     }
 
             // baking a baked mesh again (new mask, older version): update it in place instead of stacking copies
-            if (AssetDatabase.GetAssetPath(src).StartsWith(BakeDir + "/"))
+            if (rebake)
             {
                 Undo.RecordObject(src, "MitToon Bake Smooth Normals");
                 src.colors = colors;
@@ -320,6 +363,8 @@ namespace MitToon.Editor
             var path = AssetDatabase.GenerateUniqueAssetPath($"{BakeDir}/{dst.name}.asset");
             AssetDatabase.CreateAsset(dst, path);
             AssetDatabase.SaveAssets();
+            var importer = AssetImporter.GetAtPath(path);
+            if (importer != null && packed != null) { importer.userData = packed; AssetDatabase.WriteImportSettingsIfDirty(path); }
             return dst;
         }
 

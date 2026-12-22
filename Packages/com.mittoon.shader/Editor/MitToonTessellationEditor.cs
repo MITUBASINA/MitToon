@@ -24,6 +24,7 @@ namespace MitToon.Editor
                 ? c.renderers.Where(r => r != null) : c.GetComponentsInChildren<Renderer>(true);
             return rs.SelectMany(r => r.sharedMaterials)
                      .Where(m => m != null && m.shader != null && m.shader.name.StartsWith("MitToon/") && !c.excludeMaterials.Contains(m))
+                     .Where(m => m.shader.name.EndsWith(" Tessellation") || Shader.Find(m.shader.name + " Tessellation") != null)   // not Fur, Gem, Lite, Fake Shadow
                      .Distinct().ToList();
         }
 

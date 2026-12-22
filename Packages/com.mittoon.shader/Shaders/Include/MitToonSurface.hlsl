@@ -49,6 +49,29 @@ struct LumiSurface
     float  rampRow;
 };
 
+// main texture UV with tiling, scroll and rotation: every pass uses it, so cutout shadows and outlines follow the surface
+float2 LumiMainUV(float2 uv0)
+{
+    float2 uv = LumiRotateUV(LUMI_TF(_MainTex, uv0) + _MainScroll.xy * _Time.y, _MainScroll.z);
+#if defined(LUMI_KEEP_MAINTEX)
+    // upload with the settings as constants: when they leave no use of the main texture in a pass, its sampler, shared
+    // by the masks, has no texture (an error). The bake asks for this use then: far below the precision of a UV
+    uv += _MainTex.SampleLevel(sampler_MainTex, uv, 0).r * 1e-12;
+#endif
+    return uv;
+}
+// alpha with the alpha mask: 1 replaces it, 2 multiplies it, 3 / 4 the same with the mask inverted
+float LumiMaskAlpha(float a, float mask)
+{
+    if (_AlphaMaskMode > 2.5) mask = 1.0 - mask;
+    return _AlphaMaskMode == 1 || _AlphaMaskMode == 3 ? mask : a * mask;
+}
+// the same with the mask at this pixel, only read when it is used; then the offset
+float LumiMaskedAlpha(float a, float2 uv)
+{
+    [branch] if (_AlphaMaskMode > 0.5) a = LumiMaskAlpha(a, LUMI_SAMPLE(_AlphaMask, LUMI_TF(_AlphaMask, uv)).r);
+    return saturate(a + _AlphaMaskValue);
+}
 float2 LumiSelectUV(LumiInputData d, float ch) { return ch < 0.5 ? d.uv0 : d.uv1; }
 
 static float3 lumiFlipEmis = 0;
@@ -59,12 +82,7 @@ static float3 lumiFlipEmis = 0;
 float LumiCutoutAlpha(float2 uv)
 {
     float a = _MainTex.SampleLevel(sampler_MainTex, uv, 0).a * _Color.a;
-    [branch] if (_AlphaMaskMode == 1 || _AlphaMaskMode == 2)
-    {
-        float am = _AlphaMask.SampleLevel(sampler_MainTex, LUMI_TF(_AlphaMask, uv), 0).r;
-        if (_AlphaMaskMode == 1) a = am;
-        else a *= am;
-    }
+    [branch] if (_AlphaMaskMode > 0.5) a = LumiMaskAlpha(a, _AlphaMask.SampleLevel(sampler_MainTex, LUMI_TF(_AlphaMask, uv), 0).r);
     return saturate(a + _AlphaMaskValue);
 }
 // Cutout test. Alpha To Coverage on: the alpha is turned into a one pixel wide ramp around the cutoff
@@ -235,11 +253,18 @@ float3 LumiALSoloGlow(float2 uv, float3 posOS)
     return col * (_ALColor.a * _ALStrength * LUMI_SAMPLE(_ALMask, LUMI_TF(_ALMask, uv)).r * LumiALSoloLevel(uv));
 }
 
+// tiling, scroll (xy per second) and rotation (z, rad) of an emission map
+float2 LumiEmissionUV(float2 uv, float4 st, float4 scroll)
+{
+    uv = uv * st.xy + st.zw + scroll.xy * _Time.y;
+    if (scroll.z != 0) uv = LumiRotateUV(uv, scroll.z);
+    return uv;
+}
+
 float3 LumiEmissionLayer(LumiInputData d, Texture2D map, Texture2D mask, float4 maskST, float4 st, float4 color, float uvCh, float4 scroll, float4 blink, float4 rb)
 {
     float2 uvBase = LumiSelectUV(d, uvCh);
-    float2 uv = uvBase * st.xy + st.zw + scroll.xy * _Time.y;
-    float4 em = map.Sample(sampler_trilinear_repeat, uv) * color;
+    float4 em = map.Sample(sampler_trilinear_repeat, LumiEmissionUV(uvBase, st, scroll)) * color;
     float blinkS = sin(_Time.y * blink.y + blink.z) * 0.5 + 0.5;
     if (blink.w > 0.5) blinkS = step(0.5, blinkS);
     em.rgb *= lerp(1, blinkS, blink.x) * LUMI_SAMPLE(mask, (d.uv0) * maskST.xy + maskST.zw).r;
@@ -254,8 +279,7 @@ float3 LumiSampleEmission(LumiInputData d, LumiSurface s)
 #if defined(_LUMI_EMISSION)
     [branch] if (_UseEmission > 0.5)
     {
-        float2 uv = d.uv0 * _EmissionMap_ST.xy + _EmissionMap_ST.zw + _EmissionScroll.xy * _Time.y;
-        float4 em = _EmissionMap.Sample(sampler_trilinear_repeat, uv) * _EmissionColor;
+        float4 em = _EmissionMap.Sample(sampler_trilinear_repeat, LumiEmissionUV(d.uv0, _EmissionMap_ST, _EmissionScroll)) * _EmissionColor;
         float blinkS = sin(_Time.y * _EmissionBlink.y + _EmissionBlink.z) * 0.5 + 0.5;
         if (_EmissionBlink.w > 0.5) blinkS = step(0.5, blinkS);
         em.rgb *= lerp(1, blinkS, _EmissionBlink.x) * LUMI_SAMPLE(_EmissionMask, LUMI_TF(_EmissionMask, d.uv0)).r;
@@ -302,17 +326,21 @@ LumiSurface LumiInitSurface(LumiInputData d)
     // back faces turn the normal toward the camera unless "Flip Backface Normal" is off (then they keep the front's normal)
     float nf = (d.facing < 0 && _BackfaceFlipNormal > 0.5) ? -1 : 1;
     float3 Ng = normalize(d.normalWS) * nf;
-    float3 T = normalize(d.tangentWS.xyz - Ng * dot(Ng, d.tangentWS.xyz));
-    float3 B = cross(Ng, T) * d.tangentWS.w * nf;
-    if (any(isnan(T)) || dot(d.tangentWS.xyz, d.tangentWS.xyz) < 1e-6)
+    float3 T = d.tangentWS.xyz - Ng * dot(Ng, d.tangentWS.xyz), B;
+    if (dot(T, T) > 1e-8)
     {
+        T = normalize(T);
+        B = cross(Ng, T) * d.tangentWS.w * nf;
+    }
+    else
+    {
+        // no tangent, or one along the normal (isnan() can not catch it: fxc drops that test): any direction on the surface
         T = normalize(cross(Ng, abs(Ng.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0)));
         B = cross(Ng, T);
     }
 
     // ---- UV / parallax
-    float2 uv = d.uv0 * _MainTex_ST.xy + _MainTex_ST.zw + _MainScroll.xy * _Time.y;
-    uv = LumiRotateUV(uv, _MainScroll.z);
+    float2 uv = LumiMainUV(d.uv0);
 #if defined(_LUMI_PARALLAX)
     float3 viewTS = float3(dot(d.viewDirWS, T), dot(d.viewDirWS, B), dot(d.viewDirWS, Ng));
     uv = LumiParallax(uv, viewTS);
@@ -394,13 +422,7 @@ LumiSurface LumiInitSurface(LumiInputData d)
 #endif
 
     // ---- Alpha
-    [branch] if (_AlphaMaskMode == 1 || _AlphaMaskMode == 2)
-    {
-        float am = LUMI_SAMPLE(_AlphaMask, LUMI_TF(_AlphaMask, uv)).r;
-        if (_AlphaMaskMode == 1) col.a = am;
-        else col.a *= am;
-    }
-    col.a = saturate(col.a + _AlphaMaskValue);
+    col.a = LumiMaskedAlpha(col.a, uv);
 #if defined(_ALPHATEST_ON)
     col.a = LumiCutoutClip(uv);
 #endif
@@ -435,7 +457,8 @@ LumiSurface LumiInitSurface(LumiInputData d)
     s.N = normalize(T * nTS.x + B * nTS.y + Ng * nTS.z);
     s.Ng = Ng;
     s.T = normalize(T - s.N * dot(T, s.N));
-    s.B = cross(s.N, s.T) * (d.tangentWS.w < 0 ? -1 : 1);
+    s.B = cross(s.N, s.T);
+    if (dot(s.B, B) < 0) s.B = -s.B;   // same handedness as B (mirrored UVs, back faces)
 
     // ---- PBR maps
     float metallic = _Metallic, smooth = _Smoothness, ao = 1;

@@ -39,11 +39,11 @@ namespace MitToon.Editor
         // saved scene state
         bool saved;
         AmbientMode sMode; Color sSky, sEq, sGround, sAmb; float sAmbInt; SphericalHarmonicsL2 sProbe;
-        Light sSun; bool sSunEnabled; Color sSunColor; float sSunIntensity; Quaternion sSunRot;
+        readonly List<Light> suns = new List<Light>();   // the scene's directional lights, off while simulating
         readonly List<GameObject> temp = new List<GameObject>();
         int active = -1;
 
-        static bool JP => EditorPrefs.GetBool("MitToon.JP", true);
+        static bool JP => MitToonShaderGUI.JP;
         static string T(string jp, string en) => MitToonShaderGUI.Bare(JP ? jp : en);
 
         [MenuItem("Tools/MitToon/ワールド照明シミュレーター (Lighting Simulator)")]
@@ -62,7 +62,21 @@ namespace MitToon.Editor
                 if (GUILayout.Button(T("元に戻す", "Restore"), GUILayout.Height(28))) Restore();
         }
 
-        void OnDestroy() => Restore();
+        // closing, script reloads and play mode all disable the window; a saved scene must not keep the simulated lighting
+        // (nor may the next scene get the old one's lighting back)
+        void OnEnable()
+        {
+            UnityEditor.SceneManagement.EditorSceneManager.sceneSaving += OnSceneSaving;
+            UnityEditor.SceneManagement.EditorSceneManager.sceneClosing += OnSceneClosing;
+        }
+        void OnDisable()
+        {
+            UnityEditor.SceneManagement.EditorSceneManager.sceneSaving -= OnSceneSaving;
+            UnityEditor.SceneManagement.EditorSceneManager.sceneClosing -= OnSceneClosing;
+            Restore();
+        }
+        void OnSceneClosing(UnityEngine.SceneManagement.Scene scene, bool removing) { Restore(); Repaint(); }
+        void OnSceneSaving(UnityEngine.SceneManagement.Scene scene, string path) { Restore(); Repaint(); }
 
         void Save()
         {
@@ -70,11 +84,9 @@ namespace MitToon.Editor
             sMode = RenderSettings.ambientMode; sSky = RenderSettings.ambientSkyColor; sEq = RenderSettings.ambientEquatorColor;
             sGround = RenderSettings.ambientGroundColor; sAmb = RenderSettings.ambientLight; sAmbInt = RenderSettings.ambientIntensity;
             sProbe = RenderSettings.ambientProbe;
-            sSun = RenderSettings.sun;
-            if (sSun == null)
-                foreach (var l in Object.FindObjectsByType<Light>(FindObjectsSortMode.InstanceID))
-                    if (l.type == LightType.Directional && l.isActiveAndEnabled) { sSun = l; break; }
-            if (sSun != null) { sSunEnabled = sSun.enabled; sSunColor = sSun.color; sSunIntensity = sSun.intensity; sSunRot = sSun.transform.rotation; }
+            suns.Clear();
+            foreach (var l in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
+                if (l.type == LightType.Directional && l.isActiveAndEnabled && l.name != MitToonDepthLightSetup.LightName) suns.Add(l);   // (the depth light is the avatar's own)
             saved = true;
         }
 
@@ -117,7 +129,7 @@ namespace MitToon.Editor
             sh.AddDirectionalLight(Vector3.down, new Color(Mathf.Max(-grad.r, 0), Mathf.Max(-grad.g, 0), Mathf.Max(-grad.b, 0)), 1f);
             RenderSettings.ambientProbe = sh;
 
-            if (sSun != null) sSun.enabled = false;
+            foreach (var l in suns) if (l != null) l.enabled = false;
             if (p.sun)
             {
                 var g = TempLight("MitToon Sim Sun", LightType.Directional, p.sunColor, p.sunIntensity);
@@ -141,7 +153,8 @@ namespace MitToon.Editor
             RenderSettings.ambientMode = sMode; RenderSettings.ambientSkyColor = sSky; RenderSettings.ambientEquatorColor = sEq;
             RenderSettings.ambientGroundColor = sGround; RenderSettings.ambientLight = sAmb; RenderSettings.ambientIntensity = sAmbInt;
             RenderSettings.ambientProbe = sProbe;
-            if (sSun != null) { sSun.enabled = sSunEnabled; sSun.color = sSunColor; sSun.intensity = sSunIntensity; sSun.transform.rotation = sSunRot; }
+            foreach (var l in suns) if (l != null) l.enabled = true;
+            suns.Clear();
             saved = false;
             active = -1;
             SceneView.RepaintAll();

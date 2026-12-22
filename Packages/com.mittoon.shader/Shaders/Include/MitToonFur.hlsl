@@ -64,21 +64,38 @@ v2gFur vertFur(appdata v, uint vid : SV_VertexID)
     UNITY_INITIALIZE_OUTPUT(v2gFur, o);
     UNITY_SETUP_INSTANCE_ID(v);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+#if defined(LUMI_FUR_PRE)
+    // the core pass draws nothing in the other modes: first of all, so that the upload removes the pass (see IdlePasses)
+    if (_FurRenderMode < 1.5) { o.fur.w = -1; return o; }
+#endif
     v.vertex.xyz += LumiALBounceOS(v);
+    // moved like the body (FPS mode, sway), so the fur stays on it
+#if defined(_LUMI_FPSMODE)
+    if (_FPSTarget > 0.5) v.vertex.xyz += LumiFPSOffsetOS(v.vertex.xyz, v.normal);
+#endif
     o.posWS = LumiObjectToWorld(v.vertex.xyz);
+    // no fins from here: MitToon's shadow light adds no light to the fur; well past the draw distance (geomFur measures from
+    // the triangle's centre, hence the margin)
+    bool none = distance(o.posWS, LumiGetCameraPositionWS()) > _FurLodDistance * 1.25 + 0.5;
+#if defined(UNITY_PASS_FORWARDADD)
+    none = none || LumiIsKageLight();
+#endif
+    [branch] if (none) { o.fur.w = -1; return o; }
+    if (_WobbleStrength > 0.0001)
+    {
+        o.posWS += LumiWobbleWS(o.posWS, v);
+        v.vertex.xyz = mul(unity_WorldToObject, float4(o.posWS, 1)).xyz;
+    }
     o.nWS = normalize(LumiObjectToWorldNormal(v.normal));
     o.uv0 = float3(v.uv0, v.vertex.y);
     o.vid = vid;
-#if defined(LUMI_FUR_PRE)
-    if (_FurRenderMode < 1.5) { o.fur.w = -1; return o; }   // the core pass draws nothing: skip the work
-#endif
     LUMI_TRANSFER_FOG(o, UnityWorldToClipPos(o.posWS));
 
     float3 t = v.tangent.xyz;
     if (dot(t, t) < 1e-6) t = cross(v.normal, abs(v.normal.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0));   // no tangents
     float3 b = normalize(cross(v.normal, t)) * ((abs(v.tangent.w) > 0.5 ? v.tangent.w : 1.0) * length(v.normal));
     float3x3 tbn = float3x3(t, b, v.normal);
-    float2 uvMain = TRANSFORM_TEX(v.uv0, _MainTex);
+    float2 uvMain = LumiMainUV(v.uv0);
     float3 fv = _FurVector.xyz + float3(0, 0, 0.001);
     if (_VertexColor2FurVector > 0.5) fv = LumiFurBlend(fv, v.color.xyz);
     fv = LumiFurBlend(fv, LumiUnpackNormal(_FurVectorTex.SampleLevel(sampler_trilinear_repeat, uvMain, 0), _FurVectorScale));
@@ -156,7 +173,7 @@ void geomFur(triangle v2gFur i[3], inout TriangleStream<g2fFur> ts)
 
     // off screen: every root and tip beyond the same side of the view (the fins lie within them)
     float4 cR[3], cT[3];
-    [unroll] for (int c2 = 0; c2 < 3; c2++) { cR[c2] = UnityWorldToClipPos(i[c2].posWS); cT[c2] = UnityWorldToClipPos(i[c2].posWS + fv[c2]); }
+    [unroll] for (int c2 = 0; c2 < 3; c2++) { cR[c2] = LumiPerspectiveRemoval(UnityWorldToClipPos(i[c2].posWS)); cT[c2] = LumiPerspectiveRemoval(UnityWorldToClipPos(i[c2].posWS + fv[c2])); }
     if (any(LumiFurOut(cR[0]) * LumiFurOut(cR[1]) * LumiFurOut(cR[2]) * LumiFurOut(cT[0]) * LumiFurOut(cT[1]) * LumiFurOut(cT[2]))) return;
     if (max(max(max(cR[0].w, cR[1].w), max(cR[2].w, cT[0].w)), max(cT[1].w, cT[2].w)) <= 0) return;   // behind the camera
 
@@ -202,7 +219,7 @@ float4 LumiFurSurface(g2fFur i, bool cut)
     float ab = abs(sh);
     float noise = _FurNoiseMask.Sample(sampler_trilinear_repeat, i.uv0.xy * _FurNoiseMask_ST.xy + _FurNoiseMask_ST.zw).r;
     float a = cut ? saturate(noise - sh * ab * ab * ab + 0.25) : saturate(noise - sh * ab * ab);
-    float2 uv = TRANSFORM_TEX(i.uv0.xy, _MainTex);
+    float2 uv = LumiMainUV(i.uv0.xy);
     float4 c = LUMI_SAMPLE(_MainTex, uv) * _Color;
     c.rgb *= lerp(_FurColor.rgb, _FurTipColor.rgb, layer);
     if (cut)
@@ -266,7 +283,7 @@ float4 fragFur(g2fFur i) : SV_Target
     float3 L = normalize(_WorldSpaceLightPos0.xyz);
     float atten = 1;
 #if defined(LUMI_HAS_SCREEN_SHADOW) && !defined(UNITY_PASS_FORWARDADD)
-    float4 sp = ComputeScreenPos(UnityWorldToClipPos(i.posL.xyz));
+    float4 sp = ComputeScreenPos(LumiPerspectiveRemoval(UnityWorldToClipPos(i.posL.xyz)));
     atten = LumiSampleScreenShadow(sp.xy / sp.w);
 #endif
     float lit = saturate((dot(N, L) + _FurLightWrap) / (1.0 + _FurLightWrap)) * atten;

@@ -38,6 +38,10 @@ Shader "MitToon/MitToon Outline Tessellation"
         [Enum(UnityEngine.Rendering.StencilOp)] _PreStencilPass ("透過 (裏面) ステンシルPass|Transparent (back) Stencil Pass", Float) = 0
         [Enum(UnityEngine.Rendering.StencilOp)] _PreStencilFail ("透過 (裏面) ステンシルFail|Transparent (back) Stencil Fail", Float) = 0
         [Enum(UnityEngine.Rendering.StencilOp)] _PreStencilZFail ("透過 (裏面) ステンシルZFail|Transparent (back) Stencil ZFail", Float) = 0
+        [HideInInspector] _FadePass ("Stencil fade: the first pass draws the front see through and keeps the main pass out", Float) = 0
+        [HideInInspector] _FadeCull ("Cull of the first pass (two pass)", Float) = 1
+        [HideInInspector] _FrontCull ("Cull of the main pass (two pass)", Float) = 2
+        _FadeAlpha ("フェード部分の濃さ|Faded Opacity", Range(0, 1)) = 0.5
         [HideInInspector] _StencilSplit ("Stencil split (outline / transparent) migrated", Float) = 0
 
         // ---------- Main ----------
@@ -46,7 +50,7 @@ Shader "MitToon/MitToon Outline Tessellation"
         _MainTexHSVG ("色相/彩度/明度/ガンマ|Hue/Sat/Value/Gamma", Vector) = (0,1,1,1)
         _MainColorAdjustMask ("色調補正マスク|Color Adjust Mask", 2D) = "white" {}
         _MainScroll ("スクロール(XY) 回転(Z)|Scroll XY / Rotate Z", Vector) = (0,0,0,0)
-        [Enum(None,0,Replace,1,Multiply,2)] _AlphaMaskMode ("アルファマスク モード|Alpha Mask Mode", Float) = 0
+        [Enum(None,0,Replace,1,Multiply,2,Replace (inverted),3,Multiply (inverted),4)] _AlphaMaskMode ("アルファマスク モード|Alpha Mask Mode", Float) = 0
         _AlphaMask ("アルファマスク|Alpha Mask", 2D) = "white" {}
         _AlphaMaskValue ("アルファ補正|Alpha Offset", Range(-1, 1)) = 0
         _Cutoff ("カットオフ|Cutoff", Range(0, 1)) = 0.5
@@ -966,49 +970,6 @@ Shader "MitToon/MitToon Outline Tessellation"
 
         Pass
         {
-            Name "OUTLINE"
-            Tags { "LightMode" = "ForwardBase" }
-            Stencil
-            {
-                Ref [_OutlineStencilRef]
-                ReadMask [_OutlineStencilReadMask]
-                WriteMask [_OutlineStencilWriteMask]
-                Comp [_OutlineStencilComp]
-                Pass [_OutlineStencilPass]
-                Fail [_OutlineStencilFail]
-                ZFail [_OutlineStencilZFail]
-            }
-            Cull [_OutlineCull]
-            ZWrite [_ZWrite]
-            ZTest [_ZTest]
-            Blend [_SrcBlend] [_DstBlend], One OneMinusSrcAlpha
-            Offset [_OffsetFactor], [_OffsetUnits]
-
-            CGPROGRAM
-            #pragma target 5.0
-            #pragma vertex tessVert
-            #pragma hull tessHull
-            #pragma domain tessDom_vertOutline
-            #pragma fragment fragOutline
-            #pragma geometry geomOutline
-            #pragma require geometry
-            #define LUMI_OUTLINE_GS
-            #pragma multi_compile_fwdbase nolightmap nodynlightmap nodirlightmap
-            #pragma multi_compile_domain _ FOG_LINEAR FOG_EXP FOG_EXP2
-            #pragma skip_variants LIGHTMAP_ON DYNAMICLIGHTMAP_ON LIGHTMAP_SHADOW_MIXING SHADOWS_SHADOWMASK DIRLIGHTMAP_COMBINED LIGHTPROBE_SH
-            #pragma multi_compile_instancing
-            #pragma shader_feature_local _ _ALPHATEST_ON _ALPHABLEND_ON _ALPHAPREMULTIPLY_ON
-            #pragma shader_feature_local _LUMI_TONEMAP
-            #pragma shader_feature_local _LUMI_LIGHTVOLUMES
-            #pragma shader_feature_local _LUMI_INKLINE
-            #pragma shader_feature_local _LUMI_FPSMODE
-            #include "Include/MitToonPassBIRP.hlsl"
-            #include "Include/MitToonTessellation.hlsl"
-            ENDCG
-        }
-
-        Pass
-        {
             Name "FORWARD_FX"
             Tags { "LightMode" = "ForwardBase" }
             Cull [_Cull]
@@ -1127,6 +1088,54 @@ Shader "MitToon/MitToon Outline Tessellation"
             #pragma shader_feature_local _LUMI_DEPTHSHADOW
             #pragma shader_feature_local _LUMI_FPSMODE
             #define LUMI_FX_READ 1
+            #include "Include/MitToonPassBIRP.hlsl"
+            #include "Include/MitToonTessellation.hlsl"
+            ENDCG
+        }
+
+        // after the body: its depth hides the inside of the hull, so a see through body shows what is behind it (not the
+        // outline's colour) and the hidden pixels cost nothing
+        Pass
+        {
+            Name "OUTLINE"
+            Tags { "LightMode" = "ForwardBase" }
+            Stencil
+            {
+                Ref [_OutlineStencilRef]
+                ReadMask [_OutlineStencilReadMask]
+                WriteMask [_OutlineStencilWriteMask]
+                Comp [_OutlineStencilComp]
+                Pass [_OutlineStencilPass]
+                Fail [_OutlineStencilFail]
+                ZFail [_OutlineStencilZFail]
+            }
+            Cull [_OutlineCull]
+            ZWrite [_ZWrite]
+            ZTest [_ZTest]
+            Blend [_SrcBlend] [_DstBlend], One OneMinusSrcAlpha
+            Offset [_OffsetFactor], [_OffsetUnits]
+
+            CGPROGRAM
+            #pragma target 5.0
+            #pragma vertex tessVert
+            #pragma hull tessHull
+            #pragma domain tessDom_vertOutline
+            #pragma fragment fragOutline
+            #pragma geometry geomOutline
+            #pragma require geometry
+            #define LUMI_OUTLINE_GS
+            #pragma multi_compile_fwdbase nolightmap nodynlightmap nodirlightmap
+            #pragma multi_compile_domain _ FOG_LINEAR FOG_EXP FOG_EXP2
+            #pragma skip_variants LIGHTMAP_ON DYNAMICLIGHTMAP_ON LIGHTMAP_SHADOW_MIXING SHADOWS_SHADOWMASK DIRLIGHTMAP_COMBINED LIGHTPROBE_SH
+            #pragma multi_compile_instancing
+            #pragma shader_feature_local _ _ALPHATEST_ON _ALPHABLEND_ON _ALPHAPREMULTIPLY_ON
+            #pragma shader_feature_local _LUMI_COMPAT
+            #pragma shader_feature_local _LUMI_TONEMAP
+            #pragma shader_feature_local _LUMI_LIGHTVOLUMES
+            #pragma shader_feature_local _LUMI_INKLINE
+            #pragma shader_feature_local _LUMI_FPSMODE
+            #pragma shader_feature_local _LUMI_DISSOLVE
+            #pragma shader_feature_local _LUMI_DISTFADE
             #include "Include/MitToonPassBIRP.hlsl"
             #include "Include/MitToonTessellation.hlsl"
             ENDCG
@@ -1255,10 +1264,13 @@ Shader "MitToon/MitToon Outline Tessellation"
             #pragma skip_variants LIGHTMAP_ON DYNAMICLIGHTMAP_ON LIGHTMAP_SHADOW_MIXING SHADOWS_SHADOWMASK DIRLIGHTMAP_COMBINED LIGHTPROBE_SH
             #pragma multi_compile_instancing
             #pragma shader_feature_local _ _ALPHATEST_ON _ALPHABLEND_ON _ALPHAPREMULTIPLY_ON
+            #pragma shader_feature_local _LUMI_COMPAT
             #pragma shader_feature_local _LUMI_TONEMAP
             #pragma shader_feature_local _LUMI_LIGHTVOLUMES
             #pragma shader_feature_local _LUMI_INKLINE
             #pragma shader_feature_local _LUMI_FPSMODE
+            #pragma shader_feature_local _LUMI_DISSOLVE
+            #pragma shader_feature_local _LUMI_DISTFADE
             #include "Include/MitToonPassBIRP.hlsl"
             #include "Include/MitToonTessellation.hlsl"
             ENDCG

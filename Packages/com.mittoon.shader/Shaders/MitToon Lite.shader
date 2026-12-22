@@ -39,6 +39,10 @@ Shader "MitToon/MitToon Lite"
         [Enum(UnityEngine.Rendering.StencilOp)] _PreStencilPass ("透過 (裏面) ステンシルPass|Transparent (back) Stencil Pass", Float) = 0
         [Enum(UnityEngine.Rendering.StencilOp)] _PreStencilFail ("透過 (裏面) ステンシルFail|Transparent (back) Stencil Fail", Float) = 0
         [Enum(UnityEngine.Rendering.StencilOp)] _PreStencilZFail ("透過 (裏面) ステンシルZFail|Transparent (back) Stencil ZFail", Float) = 0
+        [HideInInspector] _FadePass ("Stencil fade: the first pass draws the front see through and keeps the main pass out", Float) = 0
+        [HideInInspector] _FadeCull ("Cull of the first pass (two pass)", Float) = 1
+        [HideInInspector] _FrontCull ("Cull of the main pass (two pass)", Float) = 2
+        _FadeAlpha ("フェード部分の濃さ|Faded Opacity", Range(0, 1)) = 0.5
         [HideInInspector] _StencilSplit ("Stencil split (outline / transparent) migrated", Float) = 0
 
         // ---------- Main ----------
@@ -47,7 +51,7 @@ Shader "MitToon/MitToon Lite"
         _MainTexHSVG ("色相/彩度/明度/ガンマ|Hue/Sat/Value/Gamma", Vector) = (0,1,1,1)
         _MainColorAdjustMask ("色調補正マスク|Color Adjust Mask", 2D) = "white" {}
         _MainScroll ("スクロール(XY) 回転(Z)|Scroll XY / Rotate Z", Vector) = (0,0,0,0)
-        [Enum(None,0,Replace,1,Multiply,2)] _AlphaMaskMode ("アルファマスク モード|Alpha Mask Mode", Float) = 0
+        [Enum(None,0,Replace,1,Multiply,2,Replace (inverted),3,Multiply (inverted),4)] _AlphaMaskMode ("アルファマスク モード|Alpha Mask Mode", Float) = 0
         _AlphaMask ("アルファマスク|Alpha Mask", 2D) = "white" {}
         _AlphaMaskValue ("アルファ補正|Alpha Offset", Range(-1, 1)) = 0
         _Cutoff ("カットオフ|Cutoff", Range(0, 1)) = 0.5
@@ -1023,7 +1027,7 @@ CBUFFER_START(UnityPerMaterial)
     float _Cutoff;
     float _AlphaToMask;
     float _UseVertexColor;
-    float _RenderMode;
+    float _RenderMode, _ZWrite, _ZTest, _FadePass, _FadeAlpha;
     float _Main2Blend, _Main2UV, _Main2Decal;
     float4 _Main2Color, _Main2Tex_ST, _Main2Scroll;
     float _Main3Blend, _Main3UV, _Main3Decal;
@@ -1188,7 +1192,7 @@ CBUFFER_START(UnityPerMaterial)
     float _RimOtherLights, _Rim2OtherLights, _Rim3OtherLights;
     float _PCSSLightSize, _PCSSMaxBlur, _PCSSSamples, _PCSSToon;
     float _PCSSWorldLight;
-    float _PCSSShadowStrength, _DstBlendAdd, _PCSSBorder;
+    float _PCSSShadowStrength, _SrcBlendAdd, _DstBlendAdd, _BlendOpAdd, _PCSSBorder;
     float4 _PCSSShadowColor, _PCSSBorderColor, _PCSSReceiveMask_ST;
     float _PCSSBorderWidth, _PCSSShading, _PCSSNormalStrength, _PCSSDistanceFade, _PCSSShadowColorStrength, _PCSSAutoColor;
     float _PCSSShadingBlur, _PCSSMinBlur, _PCSSSearchScale, _PCSSReceiverBias, _PCSSShadingBorder, _PCSSJitter, _PCSSTexelFilter, _PCSSShadowKeep;
@@ -1378,7 +1382,7 @@ CBUFFER_START(UnityPerMaterial)
     float _Cutoff;
     float _AlphaToMask;
     float _UseVertexColor;
-    float _RenderMode;
+    float _RenderMode, _ZWrite, _ZTest, _FadePass, _FadeAlpha;
     float _Main2Blend, _Main2UV, _Main2Decal;
     float4 _Main2Color, _Main2Tex_ST, _Main2Scroll;
     float _Main3Blend, _Main3UV, _Main3Decal;
@@ -1543,7 +1547,7 @@ CBUFFER_START(UnityPerMaterial)
     float _RimOtherLights, _Rim2OtherLights, _Rim3OtherLights;
     float _PCSSLightSize, _PCSSMaxBlur, _PCSSSamples, _PCSSToon;
     float _PCSSWorldLight;
-    float _PCSSShadowStrength, _DstBlendAdd, _PCSSBorder;
+    float _PCSSShadowStrength, _SrcBlendAdd, _DstBlendAdd, _BlendOpAdd, _PCSSBorder;
     float4 _PCSSShadowColor, _PCSSBorderColor, _PCSSReceiveMask_ST;
     float _PCSSBorderWidth, _PCSSShading, _PCSSNormalStrength, _PCSSDistanceFade, _PCSSShadowColorStrength, _PCSSAutoColor;
     float _PCSSShadingBlur, _PCSSMinBlur, _PCSSSearchScale, _PCSSReceiverBias, _PCSSShadingBorder, _PCSSJitter, _PCSSTexelFilter, _PCSSShadowKeep;
@@ -1730,7 +1734,7 @@ CBUFFER_START(UnityPerMaterial)
     float _Cutoff;
     float _AlphaToMask;
     float _UseVertexColor;
-    float _RenderMode;
+    float _RenderMode, _ZWrite, _ZTest, _FadePass, _FadeAlpha;
     float _Main2Blend, _Main2UV, _Main2Decal;
     float4 _Main2Color, _Main2Tex_ST, _Main2Scroll;
     float _Main3Blend, _Main3UV, _Main3Decal;
@@ -1895,7 +1899,7 @@ CBUFFER_START(UnityPerMaterial)
     float _RimOtherLights, _Rim2OtherLights, _Rim3OtherLights;
     float _PCSSLightSize, _PCSSMaxBlur, _PCSSSamples, _PCSSToon;
     float _PCSSWorldLight;
-    float _PCSSShadowStrength, _DstBlendAdd, _PCSSBorder;
+    float _PCSSShadowStrength, _SrcBlendAdd, _DstBlendAdd, _BlendOpAdd, _PCSSBorder;
     float4 _PCSSShadowColor, _PCSSBorderColor, _PCSSReceiveMask_ST;
     float _PCSSBorderWidth, _PCSSShading, _PCSSNormalStrength, _PCSSDistanceFade, _PCSSShadowColorStrength, _PCSSAutoColor;
     float _PCSSShadingBlur, _PCSSMinBlur, _PCSSSearchScale, _PCSSReceiverBias, _PCSSShadingBorder, _PCSSJitter, _PCSSTexelFilter, _PCSSShadowKeep;

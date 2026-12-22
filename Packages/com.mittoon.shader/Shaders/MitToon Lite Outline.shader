@@ -39,6 +39,10 @@ Shader "MitToon/MitToon Lite Outline"
         [Enum(UnityEngine.Rendering.StencilOp)] _PreStencilPass ("透過 (裏面) ステンシルPass|Transparent (back) Stencil Pass", Float) = 0
         [Enum(UnityEngine.Rendering.StencilOp)] _PreStencilFail ("透過 (裏面) ステンシルFail|Transparent (back) Stencil Fail", Float) = 0
         [Enum(UnityEngine.Rendering.StencilOp)] _PreStencilZFail ("透過 (裏面) ステンシルZFail|Transparent (back) Stencil ZFail", Float) = 0
+        [HideInInspector] _FadePass ("Stencil fade: the first pass draws the front see through and keeps the main pass out", Float) = 0
+        [HideInInspector] _FadeCull ("Cull of the first pass (two pass)", Float) = 1
+        [HideInInspector] _FrontCull ("Cull of the main pass (two pass)", Float) = 2
+        _FadeAlpha ("フェード部分の濃さ|Faded Opacity", Range(0, 1)) = 0.5
         [HideInInspector] _StencilSplit ("Stencil split (outline / transparent) migrated", Float) = 0
 
         // ---------- Main ----------
@@ -47,7 +51,7 @@ Shader "MitToon/MitToon Lite Outline"
         _MainTexHSVG ("色相/彩度/明度/ガンマ|Hue/Sat/Value/Gamma", Vector) = (0,1,1,1)
         _MainColorAdjustMask ("色調補正マスク|Color Adjust Mask", 2D) = "white" {}
         _MainScroll ("スクロール(XY) 回転(Z)|Scroll XY / Rotate Z", Vector) = (0,0,0,0)
-        [Enum(None,0,Replace,1,Multiply,2)] _AlphaMaskMode ("アルファマスク モード|Alpha Mask Mode", Float) = 0
+        [Enum(None,0,Replace,1,Multiply,2,Replace (inverted),3,Multiply (inverted),4)] _AlphaMaskMode ("アルファマスク モード|Alpha Mask Mode", Float) = 0
         _AlphaMask ("アルファマスク|Alpha Mask", 2D) = "white" {}
         _AlphaMaskValue ("アルファ補正|Alpha Offset", Range(-1, 1)) = 0
         _Cutoff ("カットオフ|Cutoff", Range(0, 1)) = 0.5
@@ -965,33 +969,25 @@ Shader "MitToon/MitToon Lite Outline"
             ZFail [_StencilZFail]
         }
 
+
+        // clean blur: the FX pass writes the AO / shadow terms, the grab copies them, the main pass blurs them.
+        // Switched off per material (SetShaderPassEnabled "Always") while Blur is 0: no copy then.
+
         Pass
         {
-            Name "OUTLINE"
+            Name "FORWARD"
             Tags { "LightMode" = "ForwardBase" }
-            Stencil
-            {
-                Ref [_OutlineStencilRef]
-                ReadMask [_OutlineStencilReadMask]
-                WriteMask [_OutlineStencilWriteMask]
-                Comp [_OutlineStencilComp]
-                Pass [_OutlineStencilPass]
-                Fail [_OutlineStencilFail]
-                ZFail [_OutlineStencilZFail]
-            }
-            Cull [_OutlineCull]
+            Cull [_Cull]
             ZWrite [_ZWrite]
             ZTest [_ZTest]
             Blend [_SrcBlend] [_DstBlend], One OneMinusSrcAlpha
+            AlphaToMask [_AlphaToMask]
             Offset [_OffsetFactor], [_OffsetUnits]
 
             CGPROGRAM
             #pragma target 4.5
-            #pragma vertex vertOutline
-            #pragma fragment fragOutline
-            #pragma geometry geomOutline
-            #pragma require geometry
-            #define LUMI_OUTLINE_GS
+            #pragma vertex vert
+            #pragma fragment fragBase
             #pragma multi_compile_fwdbase nolightmap nodynlightmap nodirlightmap
             #pragma multi_compile_vertex _ FOG_LINEAR FOG_EXP FOG_EXP2
             #pragma skip_variants LIGHTMAP_ON DYNAMICLIGHTMAP_ON LIGHTMAP_SHADOW_MIXING SHADOWS_SHADOWMASK DIRLIGHTMAP_COMBINED LIGHTPROBE_SH
@@ -1031,7 +1027,7 @@ CBUFFER_START(UnityPerMaterial)
     float _Cutoff;
     float _AlphaToMask;
     float _UseVertexColor;
-    float _RenderMode;
+    float _RenderMode, _ZWrite, _ZTest, _FadePass, _FadeAlpha;
     float _Main2Blend, _Main2UV, _Main2Decal;
     float4 _Main2Color, _Main2Tex_ST, _Main2Scroll;
     float _Main3Blend, _Main3UV, _Main3Decal;
@@ -1196,7 +1192,7 @@ CBUFFER_START(UnityPerMaterial)
     float _RimOtherLights, _Rim2OtherLights, _Rim3OtherLights;
     float _PCSSLightSize, _PCSSMaxBlur, _PCSSSamples, _PCSSToon;
     float _PCSSWorldLight;
-    float _PCSSShadowStrength, _DstBlendAdd, _PCSSBorder;
+    float _PCSSShadowStrength, _SrcBlendAdd, _DstBlendAdd, _BlendOpAdd, _PCSSBorder;
     float4 _PCSSShadowColor, _PCSSBorderColor, _PCSSReceiveMask_ST;
     float _PCSSBorderWidth, _PCSSShading, _PCSSNormalStrength, _PCSSDistanceFade, _PCSSShadowColorStrength, _PCSSAutoColor;
     float _PCSSShadingBlur, _PCSSMinBlur, _PCSSSearchScale, _PCSSReceiverBias, _PCSSShadingBorder, _PCSSJitter, _PCSSTexelFilter, _PCSSShadowKeep;
@@ -1331,25 +1327,35 @@ SamplerState sampler_trilinear_repeat;
             ENDCG
         }
 
-
-        // clean blur: the FX pass writes the AO / shadow terms, the grab copies them, the main pass blurs them.
-        // Switched off per material (SetShaderPassEnabled "Always") while Blur is 0: no copy then.
-
+        // after the body: its depth hides the inside of the hull, so a see through body shows what is behind it (not the
+        // outline's colour) and the hidden pixels cost nothing
         Pass
         {
-            Name "FORWARD"
+            Name "OUTLINE"
             Tags { "LightMode" = "ForwardBase" }
-            Cull [_Cull]
+            Stencil
+            {
+                Ref [_OutlineStencilRef]
+                ReadMask [_OutlineStencilReadMask]
+                WriteMask [_OutlineStencilWriteMask]
+                Comp [_OutlineStencilComp]
+                Pass [_OutlineStencilPass]
+                Fail [_OutlineStencilFail]
+                ZFail [_OutlineStencilZFail]
+            }
+            Cull [_OutlineCull]
             ZWrite [_ZWrite]
             ZTest [_ZTest]
             Blend [_SrcBlend] [_DstBlend], One OneMinusSrcAlpha
-            AlphaToMask [_AlphaToMask]
             Offset [_OffsetFactor], [_OffsetUnits]
 
             CGPROGRAM
             #pragma target 4.5
-            #pragma vertex vert
-            #pragma fragment fragBase
+            #pragma vertex vertOutline
+            #pragma fragment fragOutline
+            #pragma geometry geomOutline
+            #pragma require geometry
+            #define LUMI_OUTLINE_GS
             #pragma multi_compile_fwdbase nolightmap nodynlightmap nodirlightmap
             #pragma multi_compile_vertex _ FOG_LINEAR FOG_EXP FOG_EXP2
             #pragma skip_variants LIGHTMAP_ON DYNAMICLIGHTMAP_ON LIGHTMAP_SHADOW_MIXING SHADOWS_SHADOWMASK DIRLIGHTMAP_COMBINED LIGHTPROBE_SH
@@ -1389,7 +1395,7 @@ CBUFFER_START(UnityPerMaterial)
     float _Cutoff;
     float _AlphaToMask;
     float _UseVertexColor;
-    float _RenderMode;
+    float _RenderMode, _ZWrite, _ZTest, _FadePass, _FadeAlpha;
     float _Main2Blend, _Main2UV, _Main2Decal;
     float4 _Main2Color, _Main2Tex_ST, _Main2Scroll;
     float _Main3Blend, _Main3UV, _Main3Decal;
@@ -1554,7 +1560,7 @@ CBUFFER_START(UnityPerMaterial)
     float _RimOtherLights, _Rim2OtherLights, _Rim3OtherLights;
     float _PCSSLightSize, _PCSSMaxBlur, _PCSSSamples, _PCSSToon;
     float _PCSSWorldLight;
-    float _PCSSShadowStrength, _DstBlendAdd, _PCSSBorder;
+    float _PCSSShadowStrength, _SrcBlendAdd, _DstBlendAdd, _BlendOpAdd, _PCSSBorder;
     float4 _PCSSShadowColor, _PCSSBorderColor, _PCSSReceiveMask_ST;
     float _PCSSBorderWidth, _PCSSShading, _PCSSNormalStrength, _PCSSDistanceFade, _PCSSShadowColorStrength, _PCSSAutoColor;
     float _PCSSShadingBlur, _PCSSMinBlur, _PCSSSearchScale, _PCSSReceiverBias, _PCSSShadingBorder, _PCSSJitter, _PCSSTexelFilter, _PCSSShadowKeep;
@@ -1744,7 +1750,7 @@ CBUFFER_START(UnityPerMaterial)
     float _Cutoff;
     float _AlphaToMask;
     float _UseVertexColor;
-    float _RenderMode;
+    float _RenderMode, _ZWrite, _ZTest, _FadePass, _FadeAlpha;
     float _Main2Blend, _Main2UV, _Main2Decal;
     float4 _Main2Color, _Main2Tex_ST, _Main2Scroll;
     float _Main3Blend, _Main3UV, _Main3Decal;
@@ -1909,7 +1915,7 @@ CBUFFER_START(UnityPerMaterial)
     float _RimOtherLights, _Rim2OtherLights, _Rim3OtherLights;
     float _PCSSLightSize, _PCSSMaxBlur, _PCSSSamples, _PCSSToon;
     float _PCSSWorldLight;
-    float _PCSSShadowStrength, _DstBlendAdd, _PCSSBorder;
+    float _PCSSShadowStrength, _SrcBlendAdd, _DstBlendAdd, _BlendOpAdd, _PCSSBorder;
     float4 _PCSSShadowColor, _PCSSBorderColor, _PCSSReceiveMask_ST;
     float _PCSSBorderWidth, _PCSSShading, _PCSSNormalStrength, _PCSSDistanceFade, _PCSSShadowColorStrength, _PCSSAutoColor;
     float _PCSSShadingBlur, _PCSSMinBlur, _PCSSSearchScale, _PCSSReceiverBias, _PCSSShadingBorder, _PCSSJitter, _PCSSTexelFilter, _PCSSShadowKeep;
@@ -2115,7 +2121,7 @@ CBUFFER_START(UnityPerMaterial)
     float _Cutoff;
     float _AlphaToMask;
     float _UseVertexColor;
-    float _RenderMode;
+    float _RenderMode, _ZWrite, _ZTest, _FadePass, _FadeAlpha;
     float _Main2Blend, _Main2UV, _Main2Decal;
     float4 _Main2Color, _Main2Tex_ST, _Main2Scroll;
     float _Main3Blend, _Main3UV, _Main3Decal;
@@ -2280,7 +2286,7 @@ CBUFFER_START(UnityPerMaterial)
     float _RimOtherLights, _Rim2OtherLights, _Rim3OtherLights;
     float _PCSSLightSize, _PCSSMaxBlur, _PCSSSamples, _PCSSToon;
     float _PCSSWorldLight;
-    float _PCSSShadowStrength, _DstBlendAdd, _PCSSBorder;
+    float _PCSSShadowStrength, _SrcBlendAdd, _DstBlendAdd, _BlendOpAdd, _PCSSBorder;
     float4 _PCSSShadowColor, _PCSSBorderColor, _PCSSReceiveMask_ST;
     float _PCSSBorderWidth, _PCSSShading, _PCSSNormalStrength, _PCSSDistanceFade, _PCSSShadowColorStrength, _PCSSAutoColor;
     float _PCSSShadingBlur, _PCSSMinBlur, _PCSSSearchScale, _PCSSReceiverBias, _PCSSShadingBorder, _PCSSJitter, _PCSSTexelFilter, _PCSSShadowKeep;
@@ -2464,7 +2470,7 @@ CBUFFER_START(UnityPerMaterial)
     float _Cutoff;
     float _AlphaToMask;
     float _UseVertexColor;
-    float _RenderMode;
+    float _RenderMode, _ZWrite, _ZTest, _FadePass, _FadeAlpha;
     float _Main2Blend, _Main2UV, _Main2Decal;
     float4 _Main2Color, _Main2Tex_ST, _Main2Scroll;
     float _Main3Blend, _Main3UV, _Main3Decal;
@@ -2629,7 +2635,7 @@ CBUFFER_START(UnityPerMaterial)
     float _RimOtherLights, _Rim2OtherLights, _Rim3OtherLights;
     float _PCSSLightSize, _PCSSMaxBlur, _PCSSSamples, _PCSSToon;
     float _PCSSWorldLight;
-    float _PCSSShadowStrength, _DstBlendAdd, _PCSSBorder;
+    float _PCSSShadowStrength, _SrcBlendAdd, _DstBlendAdd, _BlendOpAdd, _PCSSBorder;
     float4 _PCSSShadowColor, _PCSSBorderColor, _PCSSReceiveMask_ST;
     float _PCSSBorderWidth, _PCSSShading, _PCSSNormalStrength, _PCSSDistanceFade, _PCSSShadowColorStrength, _PCSSAutoColor;
     float _PCSSShadingBlur, _PCSSMinBlur, _PCSSSearchScale, _PCSSReceiverBias, _PCSSShadingBorder, _PCSSJitter, _PCSSTexelFilter, _PCSSShadowKeep;

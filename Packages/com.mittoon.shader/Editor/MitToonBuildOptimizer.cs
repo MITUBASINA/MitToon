@@ -193,7 +193,8 @@ namespace MitToon.Editor
             var ci = System.Globalization.CultureInfo.InvariantCulture;
             var sh = m.shader;
             var sb = new System.Text.StringBuilder();
-            sb.Append(sh.name).Append('|').Append(m.renderQueue).Append('|').Append(m.enableInstancing).Append(m.doubleSidedGI).Append((int)m.globalIlluminationFlags).Append('|');
+            sb.Append(sh.name).Append('|').Append(m.renderQueue).Append('|').Append(m.enableInstancing).Append(m.doubleSidedGI).Append((int)m.globalIlluminationFlags)
+              .Append('|').Append(m.GetTag("VRCFallback", false, "")).Append('|');   // (what others see with shaders blocked)
             foreach (var k in m.shaderKeywords.OrderBy(x => x, StringComparer.Ordinal)) sb.Append(k).Append(',');
             foreach (var p in new[] { "Always", "ForwardBase", "ForwardAdd", "ShadowCaster" }) sb.Append(m.GetShaderPassEnabled(p) ? '1' : '0');
             for (int i = 0; i < sh.GetPropertyCount(); i++)
@@ -323,12 +324,11 @@ namespace MitToon.Editor
             LoadCache();
             var space = sh.keywordSpace;
             var kw = keywords.Where(k => space.FindKeyword(k).isValid).Distinct().OrderBy(k => k, StringComparer.Ordinal).ToArray();
-            string key = ShaderKey(sh) + "|" + string.Join(" ", kw);
+            string shaderKey = ShaderKey(sh) + "|", key = shaderKey + string.Join(" ", kw);
             if (cache.TryGetValue(key, out var hit)) return hit;
 
             var used = new HashSet<string>();
             var data = ShaderUtil.GetShaderData(sh);
-            var lightMode = new ShaderTagId("LightMode");
             try
             {
                 for (int s = 0; s < data.SubshaderCount; s++)
@@ -338,7 +338,7 @@ namespace MitToon.Editor
                     {
                         EditorUtility.DisplayProgressBar("MitToon", "Checking texture use: " + sh.name, (float)p / sub.PassCount);
                         var pass = sub.GetPass(p);
-                        string lm = pass.FindTagValue(lightMode).name;
+                        string lm = MitToonShaderBake.LightModeOf(pass);   // the tag's case can differ
                         var sets = lm == "ForwardBase" ? BaseSets : lm == "ForwardAdd" ? AddSets : lm == "ShadowCaster" ? CasterSets : NoSets;
                         foreach (var st in Stages)
                         {
@@ -354,6 +354,9 @@ namespace MitToon.Editor
                 }
             }
             finally { EditorUtility.ClearProgressBar(); }
+            // results of older versions of this shader are never read again
+            string own = AssetDatabase.GetAssetPath(sh) + "#";
+            foreach (var old in cache.Keys.Where(k => k.StartsWith(own, StringComparison.Ordinal) && !k.StartsWith(shaderKey, StringComparison.Ordinal)).ToList()) cache.Remove(old);
             cache[key] = used;
             cacheDirty = true;
             return used;

@@ -23,7 +23,7 @@ CBUFFER_START(UnityPerMaterial)
     float  _Cutoff;
     float  _AlphaToMask;
     float  _UseVertexColor;
-    float  _RenderMode;
+    float  _RenderMode, _ZWrite, _ZTest, _FadePass, _FadeAlpha;
     // Layers
     float  _UseMain2, _Main2Blend, _Main2UV, _Main2Decal;
     float4 _Main2Color, _Main2Tex_ST, _Main2Scroll;
@@ -214,7 +214,7 @@ CBUFFER_START(UnityPerMaterial)
     float  _RimOtherLights, _Rim2OtherLights, _Rim3OtherLights;
     float  _UsePCSS, _PCSSLightSize, _PCSSMaxBlur, _PCSSSamples, _PCSSToon;
     float  _PCSSWorldLight;
-    float  _PCSSShadowStrength, _DstBlendAdd, _PCSSBorder;
+    float  _PCSSShadowStrength, _SrcBlendAdd, _DstBlendAdd, _BlendOpAdd, _PCSSBorder;
     float4 _PCSSShadowColor, _PCSSBorderColor, _PCSSReceiveMask_ST;
     float  _PCSSBorderWidth, _PCSSShading, _PCSSNormalStrength, _PCSSDistanceFade, _PCSSShadowColorStrength, _PCSSAutoColor;
     float  _PCSSShadingBlur, _PCSSMinBlur, _PCSSSearchScale, _PCSSReceiverBias, _PCSSShadingBorder, _PCSSJitter, _PCSSTexelFilter, _PCSSShadowKeep;

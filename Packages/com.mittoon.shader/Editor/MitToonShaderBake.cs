@@ -101,33 +101,28 @@ namespace MitToon.Editor
             var consts = Constants(group, animProps);
             if (only != null) consts = consts.Where(kv => only(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
             var plan = pack ? PlanPacks(group, animProps) : new List<string[]>();
-            var sh = TryBake(src, path, dir, inputPath, consts, group[0], saveShader, plan);
+            var sh = TryBake(src, path, dir, inputPath, consts, group[0], saveShader, plan, false);
+            // settings that leave a pass no use of the main texture (an alpha mask that replaces the alpha, a black main
+            // colour ...) leave its sampler, which the masks share, without a texture (an error): once more with that use kept
+            if (sh == null) sh = TryBake(src, path, dir, inputPath, consts, group[0], saveShader, plan, true);
             if (sh == null && plan.Count > 0)
             {
                 plan = new List<string[]>();   // packing did not compile: without it
-                sh = TryBake(src, path, dir, inputPath, consts, group[0], saveShader, plan);
-            }
-            if (sh == null)
-            {
-                // a settings combination that compiles away the main texture leaves its shared sampler without a
-                // texture (an error): keep the main colour and tiling as material values and try once more
-                foreach (var k in KeepAlive) consts.Remove(k);
-                sh = TryBake(src, path, dir, inputPath, consts, group[0], saveShader, plan);
+                sh = TryBake(src, path, dir, inputPath, consts, group[0], saveShader, plan, true);
             }
             if (sh != null) packs = plan;
             if (sh == null) Debug.LogWarning("[MitToon] settings not baked (the baked shader did not compile): " + group[0].name + " keeps the normal shader");
             return sh;
         }
 
-        static readonly string[] KeepAlive = { "_Color", "_MainTex_ST" };
-
         static Shader TryBake(Shader src, string path, string dir, string inputPath, Dictionary<string, Vector4> consts, Material sample, Action<Shader, string> saveShader,
-                              List<string[]> packs)
+                              List<string[]> packs, bool keepMain)
         {
             if (consts.Count == 0 && packs.Count == 0) return null;
             string input = BakedInput(File.ReadAllText(Path.GetFullPath(inputPath)).Replace("\r\n", "\n"), consts, out int baked);
             if (baked == 0 && packs.Count == 0) return null;
             input = PackedInput(input, packs);
+            if (keepMain) input = "#define LUMI_KEEP_MAINTEX 1\n" + input;   // (MitToonSurface.hlsl)
 
             // the baked input goes where the platform include would read it (after the pass's own defines); its include
             // guard makes the original one a no-op
@@ -135,6 +130,9 @@ namespace MitToon.Editor
             string pre = "#include \"UnityCG.cginc\"\n#include \"UnityLightingCommon.cginc\"\n#include \"AutoLight.cginc\"\n// ---- MitToon baked material settings\n" + input + "\n// ----\n";
             string text = File.ReadAllText(Path.GetFullPath(path)).Replace("\r\n", "\n");
             text = text.Replace(passInc, pre + passInc);
+            // the fur's settings are declared in its own include
+            const string furInc = "#include \"Include/MitToonFur.hlsl\"";
+            if (text.Contains(furInc)) text = text.Replace(furInc, BakedFur(File.ReadAllText(Path.GetFullPath(dir + "/Include/MitToonFur.hlsl")).Replace("\r\n", "\n"), consts));
             text = text.Replace("#include \"Include/", "#include \"" + dir + "/Include/");
             text = Regex.Replace(text, @"^\s*CustomEditor\s+.*$", "", RegexOptions.Multiline);
             // no Unity fallback (it would ship the Standard shader's programs too); VRChat uses the VRCFallback tag
@@ -160,7 +158,12 @@ namespace MitToon.Editor
             if (existing != null && IsBaked(existing) && AssetDatabase.Contains(existing) && !ShaderUtil.ShaderHasError(existing)) return existing;   // same settings already baked
             var sh = Write(text, hash, saveShader, out string p);
             if (sh == null) return null;
-            if (ShaderUtil.ShaderHasError(sh) || !Compiles(sh, sample)) { AssetDatabase.DeleteAsset(p); return null; }
+            if (ShaderUtil.ShaderHasError(sh) || !Compiles(sh, sample))
+            {
+                DevLog?.AppendLine("  [dev] " + sh.name + ": " + string.Join(" | ", ShaderUtil.GetShaderMessages(sh).Where(x => x.severity == ShaderCompilerMessageSeverity.Error).Select(x => x.message + " (" + Path.GetFileName(x.file) + ":" + x.line + ")")));
+                AssetDatabase.DeleteAsset(p);
+                return null;
+            }
             if (!pruneIdle) return sh;
             // passes the settings switch off for good (they would still be loaded and drawn, doing nothing): removed
             var idle = IdlePasses(sh, sample);
@@ -187,6 +190,8 @@ namespace MitToon.Editor
                 string name = pass.Name;
                 seen.TryGetValue(name, out int nth); seen[name] = nth + 1;
                 if (!pass.HasShaderStage(ShaderType.Vertex)) continue;
+                // tessellation: the vertex program only hands the points on (always short), the domain program does the work
+                var stage = pass.HasShaderStage(ShaderType.Domain) ? ShaderType.Domain : ShaderType.Vertex;
                 string lm = LightModeOf(pass);
                 string[][] sets = lm == "ForwardBase" ? new[] { new[] { "DIRECTIONAL", "SHADOWS_SCREEN", "LIGHTPROBE_SH" }, new[] { "DIRECTIONAL", "VERTEXLIGHT_ON" } }
                     : lm == "ForwardAdd" ? new[] { new[] { "POINT" }, new[] { "SPOT", "SHADOWS_DEPTH" }, new[] { "DIRECTIONAL" }, new[] { "POINT_COOKIE", "SHADOWS_CUBE" }, new[] { "DIRECTIONAL_COOKIE" } }
@@ -195,9 +200,9 @@ namespace MitToon.Editor
                 bool all = true;
                 foreach (var set in sets)
                 {
-                    var r = pass.CompileVariant(ShaderType.Vertex, kw.Concat(set).ToArray(), ShaderCompilerPlatform.D3D, BuildTarget.StandaloneWindows64);
-                    DevLog?.AppendLine($"  [dev] {name}#{nth} {string.Join(" ", set)} vertex {(r.Success ? r.ShaderData.Length : -1)} bytes");
-                    if (!r.Success || r.ShaderData.Length > IdleBytes) { all = false; break; }
+                    var r = pass.CompileVariant(stage, kw.Concat(set).ToArray(), ShaderCompilerPlatform.D3D, BuildTarget.StandaloneWindows64);
+                    DevLog?.AppendLine($"  [dev] {name}#{nth} {string.Join(" ", set)} {stage} {(r.Success ? r.ShaderData.Length : -1)} bytes");
+                    if (!r.Success || r.ShaderData.Length > (stage == ShaderType.Domain ? IdleDomainBytes : IdleBytes)) { all = false; break; }
                 }
                 if (all) res.Add((name, nth));
             }
@@ -207,7 +212,7 @@ namespace MitToon.Editor
             return res;
         }
 
-        static string LightModeOf(ShaderData.Pass pass)
+        internal static string LightModeOf(ShaderData.Pass pass)
         {
             string lm = pass.FindTagValue(new ShaderTagId("LightMode")).name ?? "";
             foreach (var k in new[] { "ForwardBase", "ForwardAdd", "ShadowCaster", "Always" })
@@ -217,6 +222,7 @@ namespace MitToon.Editor
 
         // a vertex program that only sends the triangle away (an idle pass) compiles to a few hundred bytes
         public const int IdleBytes = 1500;
+        public const int IdleDomainBytes = 2000;   // (with the patch's inputs; one that draws has 4000 and more)
 
         static string RemovePasses(string text, List<(string name, int nth)> idle)
         {
@@ -272,7 +278,9 @@ namespace MitToon.Editor
                 {
                     if (!pass.HasShaderStage(st)) continue;
                     var r = pass.CompileVariant(st, kw.Concat(set).ToArray(), ShaderCompilerPlatform.D3D, BuildTarget.StandaloneWindows64);
-                    if (!r.Success) return false;
+                    if (r.Success) continue;
+                    DevLog?.AppendLine($"  [dev] {pass.Name} {st} {string.Join(" ", kw.Concat(set))}: " + string.Join(" | ", r.Messages.Select(x => x.message + " (" + Path.GetFileName(x.file) + ":" + x.line + ")")));
+                    return false;
                 }
             }
             return true;
@@ -361,6 +369,11 @@ namespace MitToon.Editor
                 if (cache == null || !cache.TryGetValue(key, out var tex))
                 {
                     tex = Pack(srcs, packs[i].Select(n => PackChannel[n]).ToArray());
+                    // in the game: no second copy in main memory, and mips streamed as the masks it replaces
+                    var so = new SerializedObject(tex);
+                    so.FindProperty("m_IsReadable").boolValue = false;
+                    so.FindProperty("m_StreamingMipmaps").boolValue = true;
+                    so.ApplyModifiedPropertiesWithoutUndo();
                     saveTex?.Invoke(tex);
                     if (cache != null) cache[key] = tex;
                 }
@@ -458,7 +471,6 @@ namespace MitToon.Editor
             int s0 = lines.FindIndex(l => l.StartsWith("CBUFFER_START")), s1 = lines.FindIndex(l => l.StartsWith("CBUFFER_END"));
             var body = new List<string>();
             var after = new List<string>();
-            baked = 0;
             string acc = "";
             for (int i = s0 + 1; i < s1; i++)
             {
@@ -468,19 +480,36 @@ namespace MitToon.Editor
                 if (code.Length == 0) continue;
                 var m = Regex.Match(code, @"^(float[234]?|half[234]?|int|uint)\s+(.+);$");
                 if (!m.Success) { body.Add(lines[i]); continue; }
-                string t = m.Groups[1].Value;
-                var keep = new List<string>();
-                foreach (var raw in m.Groups[2].Value.Split(','))
-                {
-                    string n = raw.Trim();
-                    if (!n.Contains("[") && consts.TryGetValue(n, out var v)) { after.Add("static const " + t + " " + n + " = " + Literal(t, v) + ";"); baked++; }
-                    else keep.Add(n);
-                }
-                if (keep.Count > 0) body.Add("    " + t + " " + string.Join(", ", keep) + ";");
+                string rest = Declare(m.Groups[1].Value, m.Groups[2].Value, consts, after);
+                if (rest != null) body.Add("    " + rest);
             }
+            baked = after.Count;
             var outL = lines.Take(s0 + 1).Concat(body).Concat(new[] { lines[s1] }).Concat(after).Concat(lines.Skip(s1 + 1));
             return string.Join("\n", outL);
         }
+
+        // one declaration: its baked names go to the constants, returns what is left of it (null: nothing)
+        static string Declare(string type, string names, Dictionary<string, Vector4> consts, List<string> constants)
+        {
+            var keep = new List<string>();
+            foreach (var raw in names.Split(','))
+            {
+                string n = raw.Trim();
+                if (!n.Contains("[") && consts.TryGetValue(n, out var v)) constants.Add("static const " + type + " " + n + " = " + Literal(type, v) + ";");
+                else keep.Add(n);
+            }
+            return keep.Count > 0 ? type + " " + string.Join(", ", keep) + ";" : null;
+        }
+
+        // MitToonFur.hlsl with its baked settings as constants
+        static string BakedFur(string text, Dictionary<string, Vector4> consts) =>
+            Regex.Replace(text, @"^(float[234]?)\s+(_\w+(?:\s*,\s*_\w+)*);", m =>
+            {
+                var lines = new List<string>();
+                string rest = Declare(m.Groups[1].Value, m.Groups[2].Value, consts, lines);
+                if (rest != null) lines.Add(rest);
+                return string.Join("\n", lines);
+            }, RegexOptions.Multiline);
 
         static string Literal(string type, Vector4 v)
         {
